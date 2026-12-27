@@ -31,15 +31,18 @@ jobs:
 
       - name: Compute APK version
         run: |
+          RUN_NUM=${{ github.run_number }}
           if [ "${{ github.ref_type }}" = "tag" ]; then
             APP_VERSION="${GITHUB_REF_NAME#v}"
+          elif [ "$RUN_NUM" -le 9 ]; then
+            APP_VERSION="1.0.${RUN_NUM}"
           else
-            APP_VERSION="1.0.${{ github.run_number }}"
+            APP_VERSION="1.$((RUN_NUM - 9))"
           fi
           APK_NAME="sonora-v${APP_VERSION}.apk"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
           echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
-          echo "Building $APK_NAME (versionCode=${{ github.run_number }})"
+          echo "Building $APK_NAME (versionCode=${RUN_NUM})"
 
       - name: Install dependencies
         run: npm ci

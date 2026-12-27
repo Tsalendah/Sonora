@@ -1,19 +1,26 @@
 package com.tsalendah.sonora;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import androidx.activity.result.ActivityResult;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -40,6 +47,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONObject;
 
 @CapacitorPlugin(name = "SonoraFolder")
 public class SonoraFolderPlugin extends Plugin {
@@ -50,8 +58,12 @@ public class SonoraFolderPlugin extends Plugin {
     private static final String PREFS_NAME = "sonora_folders";
     private static final String PREF_TREE_URIS = "tree_uris";
     private static final String COVER_DIR_NAME = "sonora_covers";
+    private static final String META_CACHE_FILE = "sonora_meta_cache.json";
     private static final int MAX_SCAN_DEPTH = 8;
+    private static final int MAX_COVER_PX = 256;
+    private static final int COVER_JPEG_QUALITY = 82;
     private static final long MAX_LRC_BYTES = 512 * 1024;
+    private static final int REQ_POST_NOTIFICATIONS = 4021;
 
     private static final Set<String> AUDIO_EXTENSIONS = new HashSet<>(
         Arrays.asList("flac", "mp3", "wav", "m4a", "ogg", "opus", "aac")
@@ -61,6 +73,7 @@ public class SonoraFolderPlugin extends Plugin {
     private static final ConcurrentHashMap<String, File> COVER_MAP = new ConcurrentHashMap<>();
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private boolean askedNotificationPermission = false;
 
     private static final class MediaEntry {
         final Uri uri;
@@ -71,6 +84,17 @@ public class SonoraFolderPlugin extends Plugin {
             this.uri = uri;
             this.mimeType = mimeType;
             this.size = size;
+        }
+    }
+
+    private static final class CacheState {
+        final File file;
+        final JSONObject root;
+        boolean dirty = false;
+
+        CacheState(File file, JSONObject root) {
+            this.file = file;
+            this.root = root;
         }
     }
 
@@ -262,9 +286,59 @@ public class SonoraFolderPlugin extends Plugin {
             }
         }
 
+        File cacheFile = new File(ctx.getCacheDir(), META_CACHE_FILE);
+        if (cacheFile.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            cacheFile.delete();
+        }
+
         JSObject res = new JSObject();
         res.put("ok", true);
         call.resolve(res);
+    }
+
+    @PluginMethod
+    public void setPlaybackState(PluginCall call) {
+        boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", false));
+        String title = call.getString("title", "Sonora");
+        String artist = call.getString("artist", "Playing local audio");
+
+        Context ctx = getContext().getApplicationContext();
+        if (isPlaying) {
+            if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !askedNotificationPermission &&
+                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED
+            ) {
+                askedNotificationPermission = true;
+                Activity activity = getActivity();
+                if (activity != null) {
+                    ActivityCompat.requestPermissions(
+                        activity,
+                        new String[] { Manifest.permission.POST_NOTIFICATIONS },
+                        REQ_POST_NOTIFICATIONS
+                    );
+                }
+            }
+
+            try {
+                Intent svc = new Intent(ctx, SonoraPlaybackService.class);
+                svc.setAction(SonoraPlaybackService.ACTION_UPDATE);
+                svc.putExtra(SonoraPlaybackService.EXTRA_TITLE, title);
+                svc.putExtra(SonoraPlaybackService.EXTRA_ARTIST, artist);
+                ContextCompat.startForegroundService(ctx, svc);
+            } catch (Exception ignored) {
+                // Background start restrictions on certain OEM skins should never crash playback.
+            }
+        } else {
+            try {
+                ctx.stopService(new Intent(ctx, SonoraPlaybackService.class));
+            } catch (Exception ignored) {
+            }
+        }
+
+        call.resolve();
     }
 
     private void saveTreeUri(Context ctx, String uriString) {
@@ -272,6 +346,32 @@ public class SonoraFolderPlugin extends Plugin {
         Set<String> updated = new HashSet<>(prefs.getStringSet(PREF_TREE_URIS, new HashSet<>()));
         updated.add(uriString);
         prefs.edit().putStringSet(PREF_TREE_URIS, updated).apply();
+    }
+
+    private CacheState loadMetaCache(Context ctx) {
+        File cacheFile = new File(ctx.getCacheDir(), META_CACHE_FILE);
+        if (!cacheFile.exists()) {
+            return new CacheState(cacheFile, new JSONObject());
+        }
+        try (FileInputStream fis = new FileInputStream(cacheFile)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            return new CacheState(cacheFile, new JSONObject(out.toString(StandardCharsets.UTF_8.name())));
+        } catch (Exception ignored) {
+            return new CacheState(cacheFile, new JSONObject());
+        }
+    }
+
+    private void saveMetaCache(CacheState cache) {
+        if (!cache.dirty) return;
+        try (FileOutputStream fos = new FileOutputStream(cache.file)) {
+            fos.write(cache.root.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+        }
     }
 
     private JSObject scanTreeUris(Context ctx, List<Uri> treeUris) {
@@ -282,6 +382,7 @@ public class SonoraFolderPlugin extends Plugin {
             coverDir.mkdirs();
         }
 
+        CacheState cache = loadMetaCache(ctx);
         JSArray tracks = new JSArray();
         JSArray lyrics = new JSArray();
         Set<String> seenIds = new HashSet<>();
@@ -293,8 +394,10 @@ public class SonoraFolderPlugin extends Plugin {
             } catch (Exception e) {
                 continue;
             }
-            scanDirectory(resolver, coverDir, treeUri, rootDocId, 0, tracks, lyrics, seenIds);
+            scanDirectory(resolver, coverDir, cache, treeUri, rootDocId, 0, tracks, lyrics, seenIds);
         }
+
+        saveMetaCache(cache);
 
         JSObject payload = new JSObject();
         payload.put("cancelled", false);
@@ -306,6 +409,7 @@ public class SonoraFolderPlugin extends Plugin {
     private void scanDirectory(
         ContentResolver resolver,
         File coverDir,
+        CacheState cache,
         Uri treeUri,
         String parentDocId,
         int depth,
@@ -339,7 +443,7 @@ public class SonoraFolderPlugin extends Plugin {
 
                 if (docId == null || name == null) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    scanDirectory(resolver, coverDir, treeUri, docId, depth + 1, tracks, lyrics, seenIds);
+                    scanDirectory(resolver, coverDir, cache, treeUri, docId, depth + 1, tracks, lyrics, seenIds);
                     continue;
                 }
 
@@ -371,7 +475,18 @@ public class SonoraFolderPlugin extends Plugin {
                 item.put("fileName", name);
                 item.put("size", size);
                 item.put("url", MEDIA_PREFIX + id);
-                extractAndAttachMetadata(resolver, coverDir, docUri, item);
+
+                JSONObject cached = cache.root.optJSONObject(id);
+                if (cached != null) {
+                    applyCachedMetadata(coverDir, cached, item);
+                } else {
+                    JSONObject savedMeta = extractAndAttachMetadata(resolver, coverDir, docUri, item);
+                    try {
+                        cache.root.put(id, savedMeta);
+                        cache.dirty = true;
+                    } catch (Exception ignored) {
+                    }
+                }
                 tracks.put(item);
             }
         } catch (Exception ignored) {
@@ -379,17 +494,39 @@ public class SonoraFolderPlugin extends Plugin {
         }
     }
 
-    private void extractAndAttachMetadata(
+    private void applyCachedMetadata(File coverDir, JSONObject cached, JSObject item) {
+        String title = cached.optString("title", "");
+        String artist = cached.optString("artist", "");
+        String album = cached.optString("album", "");
+        double duration = cached.optDouble("duration", 0.0);
+        String coverId = cached.optString("coverId", "");
+
+        if (!title.isEmpty()) item.put("title", title);
+        if (!artist.isEmpty()) item.put("artist", artist);
+        if (!album.isEmpty()) item.put("album", album);
+        if (duration > 0) item.put("duration", duration);
+
+        if (!coverId.isEmpty()) {
+            File coverFile = new File(coverDir, coverId + ".jpg");
+            if (coverFile.exists()) {
+                COVER_MAP.put(coverId, coverFile);
+                item.put("coverUrl", COVER_PREFIX + coverId);
+            }
+        }
+    }
+
+    private JSONObject extractAndAttachMetadata(
         ContentResolver resolver,
         File coverDir,
         Uri docUri,
         JSObject item
     ) {
+        JSONObject cacheEntry = new JSONObject();
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         ParcelFileDescriptor pfd = null;
         try {
             pfd = resolver.openFileDescriptor(docUri, "r");
-            if (pfd == null) return;
+            if (pfd == null) return cacheEntry;
             mmr.setDataSource(pfd.getFileDescriptor());
 
             String title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
@@ -397,13 +534,28 @@ public class SonoraFolderPlugin extends Plugin {
             String album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
             String durationStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
 
-            if (title != null && !title.trim().isEmpty()) item.put("title", title.trim());
-            if (artist != null && !artist.trim().isEmpty()) item.put("artist", artist.trim());
-            if (album != null && !album.trim().isEmpty()) item.put("album", album.trim());
+            if (title != null && !title.trim().isEmpty()) {
+                String val = title.trim();
+                item.put("title", val);
+                cacheEntry.put("title", val);
+            }
+            if (artist != null && !artist.trim().isEmpty()) {
+                String val = artist.trim();
+                item.put("artist", val);
+                cacheEntry.put("artist", val);
+            }
+            if (album != null && !album.trim().isEmpty()) {
+                String val = album.trim();
+                item.put("album", val);
+                cacheEntry.put("album", val);
+            }
             if (durationStr != null) {
                 try {
                     double durSec = Long.parseLong(durationStr.trim()) / 1000.0;
-                    if (durSec > 0) item.put("duration", durSec);
+                    if (durSec > 0) {
+                        item.put("duration", durSec);
+                        cacheEntry.put("duration", durSec);
+                    }
                 } catch (NumberFormatException ignored) {
                 }
             }
@@ -413,12 +565,13 @@ public class SonoraFolderPlugin extends Plugin {
                 String coverId = sha256Hex(picture).substring(0, 20);
                 File coverFile = new File(coverDir, coverId + ".jpg");
                 if (!coverFile.exists()) {
-                    try (FileOutputStream fos = new FileOutputStream(coverFile)) {
-                        fos.write(picture);
-                    }
+                    saveDownscaledCover(picture, coverFile);
                 }
-                COVER_MAP.put(coverId, coverFile);
-                item.put("coverUrl", COVER_PREFIX + coverId);
+                if (coverFile.exists()) {
+                    COVER_MAP.put(coverId, coverFile);
+                    item.put("coverUrl", COVER_PREFIX + coverId);
+                    cacheEntry.put("coverId", coverId);
+                }
             }
         } catch (Exception ignored) {
             // Fall back cleanly to filename parsing on the JS side.
@@ -432,6 +585,60 @@ public class SonoraFolderPlugin extends Plugin {
                     pfd.close();
                 } catch (IOException ignored) {
                 }
+            }
+        }
+        return cacheEntry;
+    }
+
+    private static void saveDownscaledCover(byte[] rawBytes, File destFile) {
+        Bitmap decoded = null;
+        Bitmap scaled = null;
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, bounds);
+
+            int sampleSize = 1;
+            int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+            while (maxDim / sampleSize > MAX_COVER_PX * 2) {
+                sampleSize *= 2;
+            }
+
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sampleSize;
+            decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, opts);
+            if (decoded == null) {
+                try (FileOutputStream fos = new FileOutputStream(destFile)) {
+                    fos.write(rawBytes);
+                }
+                return;
+            }
+
+            int w = decoded.getWidth();
+            int h = decoded.getHeight();
+            Bitmap toSave = decoded;
+            if (w > MAX_COVER_PX || h > MAX_COVER_PX) {
+                float ratio = Math.min((float) MAX_COVER_PX / w, (float) MAX_COVER_PX / h);
+                int nw = Math.max(1, Math.round(w * ratio));
+                int nh = Math.max(1, Math.round(h * ratio));
+                scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true);
+                toSave = scaled;
+            }
+
+            try (FileOutputStream fos = new FileOutputStream(destFile)) {
+                toSave.compress(Bitmap.CompressFormat.JPEG, COVER_JPEG_QUALITY, fos);
+            }
+        } catch (Exception ignored) {
+            try (FileOutputStream fos = new FileOutputStream(destFile)) {
+                fos.write(rawBytes);
+            } catch (IOException ignoredInner) {
+            }
+        } finally {
+            if (scaled != null && scaled != decoded && !scaled.isRecycled()) {
+                scaled.recycle();
+            }
+            if (decoded != null && !decoded.isRecycled()) {
+                decoded.recycle();
             }
         }
     }

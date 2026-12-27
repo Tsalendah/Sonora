@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer hi-fi vinyl/disc ring inside the 66dp adaptive safe zone -->
+    <path
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+        android:strokeWidth="4.5"
+        android:strokeColor="#F3EFE6"
+        android:fillColor="#00000000" />
+    <!-- Subtle inner groove ring -->
+    <path
+        android:pathData="M54,36 A18,18 0 1,1 53.99,36 Z"
+        android:strokeWidth="1.5"
+        android:strokeColor="#40F3EFE6"
+        android:fillColor="#00000000" />
+    <!-- Copper acoustic arc accent -->
+    <path
+        android:pathData="M54,36 A18,18 0 0,1 72,54"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeColor="#D98A44"
+        android:fillColor="#00000000" />
+    <!-- Center spindle dot -->
+    <path
+        android:pathData="M54,48 A6,6 0 1,1 53.99,48 Z"
+        android:fillColor="#D98A44" />
+</vector>

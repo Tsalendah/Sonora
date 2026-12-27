@@ -41,17 +41,22 @@ jobs:
       - name: Sync Capacitor Android project
         run: npx cap sync android
 
-      - name: Build debug APK
+      - name: Build release APK
+        env:
+          SONORA_KEYSTORE_PATH: ${{ secrets.SONORA_KEYSTORE_PATH }}
+          SONORA_KEYSTORE_PASSWORD: ${{ secrets.SONORA_KEYSTORE_PASSWORD }}
+          SONORA_KEY_ALIAS: ${{ secrets.SONORA_KEY_ALIAS }}
+          SONORA_KEY_PASSWORD: ${{ secrets.SONORA_KEY_PASSWORD }}
         run: |
           if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
           chmod +x android/gradlew
           cd android
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
       - name: Rename APK to sonora.apk
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk sonora.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk sonora.apk
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4

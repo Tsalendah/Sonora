@@ -26,6 +26,7 @@ interface SonoraFolderPlugin {
   pickFolder(): Promise<NativeFolderResult>;
   restoreSavedFolders(): Promise<NativeFolderResult>;
   clearSavedFolders(): Promise<{ ok: boolean }>;
+  setPlaybackState(options: { isPlaying: boolean; title?: string; artist?: string }): Promise<void>;
 }
 
 const SonoraFolder = registerPlugin<SonoraFolderPlugin>('SonoraFolder');
@@ -44,4 +45,12 @@ export function restoreNativeFolders(): Promise<NativeFolderResult> {
 
 export function clearNativeFolders(): Promise<{ ok: boolean }> {
   return SonoraFolder.clearSavedFolders();
+}
+
+export function setNativePlaybackState(options: {
+  isPlaying: boolean;
+  title?: string;
+  artist?: string;
+}): Promise<void> {
+  return SonoraFolder.setPlaybackState(options);
 }

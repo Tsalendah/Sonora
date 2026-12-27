@@ -53,6 +53,7 @@ import {
   isNativeAndroid,
   pickNativeFolder,
   restoreNativeFolders,
+  setNativePlaybackState,
   type NativeFolderResult,
 } from '@/lib/native-folder';
 import type {
@@ -102,6 +103,7 @@ function revokeTrackUrls(list: Track[]): void {
 }
 
 const IMPORT_CONCURRENCY = 6;
+const TRACK_PAGE_SIZE = 80;
 
 export function SonoraApp() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -149,6 +151,11 @@ export function SonoraApp() {
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [extraPages, setExtraPages] = useState<{ key: string; count: number }>({
+    key: '',
+    count: TRACK_PAGE_SIZE,
+  });
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const dragCounterRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
@@ -267,6 +274,23 @@ export function SonoraApp() {
     () => tracks.find((t) => t.id === currentTrackId) ?? null,
     [tracks, currentTrackId]
   );
+
+  // Keep Android foreground playback service in sync so audio survives screen lock
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    void setNativePlaybackState({
+      isPlaying,
+      title: currentTrack?.title,
+      artist: currentTrack?.artist,
+    }).catch(() => {});
+  }, [currentTrack?.artist, currentTrack?.id, currentTrack?.title, isPlaying]);
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    return () => {
+      void setNativePlaybackState({ isPlaying: false }).catch(() => {});
+    };
+  }, []);
 
   // Extract dominant color whenever currentTrack cover changes
   useEffect(() => {
@@ -1184,6 +1208,33 @@ export function SonoraApp() {
     [filteredTracks]
   );
 
+  const listStateKey = `${activeView}|${formatFilter}|${searchQuery}|${sortField}|${sortDir}`;
+  const visibleCount = extraPages.key === listStateKey ? extraPages.count : TRACK_PAGE_SIZE;
+  const visibleTracks = useMemo(
+    () => filteredTracks.slice(0, visibleCount),
+    [filteredTracks, visibleCount]
+  );
+  const hasMoreTracks = visibleCount < filteredTracks.length;
+
+  useEffect(() => {
+    if (!hasMoreTracks) return;
+    const node = loadMoreRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setExtraPages((prev) => ({
+            key: listStateKey,
+            count: (prev.key === listStateKey ? prev.count : TRACK_PAGE_SIZE) + TRACK_PAGE_SIZE,
+          }));
+        }
+      },
+      { rootMargin: '240px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMoreTracks, listStateKey, visibleCount]);
+
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
 
   return (
@@ -1648,7 +1699,7 @@ export function SonoraApp() {
                 </div>
 
                 <div className="divide-y divide-[rgba(243,239,230,0.05)] mt-1">
-                  {filteredTracks.map((track, idx) => {
+                  {visibleTracks.map((track, idx) => {
                     const isCurrent = currentTrackId === track.id;
                     const fav = favoriteSet.has(track.key);
                     return (
@@ -1829,6 +1880,24 @@ export function SonoraApp() {
                     );
                   })}
                 </div>
+                {hasMoreTracks && (
+                  <div ref={loadMoreRef} className="pt-4 pb-2 flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExtraPages((prev) => ({
+                          key: listStateKey,
+                          count:
+                            (prev.key === listStateKey ? prev.count : TRACK_PAGE_SIZE) +
+                            TRACK_PAGE_SIZE,
+                        }))
+                      }
+                      className="min-h-[44px] sm:min-h-[36px] px-4 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                    >
+                      Show more ({filteredTracks.length - visibleCount} remaining)
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>

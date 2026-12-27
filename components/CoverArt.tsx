@@ -53,6 +53,8 @@ export function CoverArt({ src, alt, size = 'sm', className }: CoverArtProps) {
           alt={alt}
           width={px}
           height={px}
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setFailedSrc(src ?? null)}
           className="h-full w-full object-cover"

@@ -47,6 +47,21 @@ export interface AppUpdateInfo {
   releaseUrl: string;
 }
 
+export interface UpdateDownloadResult {
+  path: string;
+  fileName: string;
+  size: number;
+  installPrompted?: boolean;
+  installError?: string;
+}
+
+export interface UpdateDownloadProgress {
+  downloadId: string;
+  progress: number;
+  downloaded: number;
+  total: number;
+}
+
 export type NativePlaybackAction = 'play' | 'pause' | 'toggle' | 'next' | 'prev' | 'seek';
 
 interface SonoraFolderPlugin {
@@ -66,12 +81,21 @@ interface SonoraFolderPlugin {
   getAppInfo(): Promise<NativeAppInfo>;
   checkForUpdate(): Promise<AppUpdateInfo>;
   openExternalUrl(options: { url: string }): Promise<{ ok: boolean }>;
+  downloadAndInstallUpdate(options: { url: string; fileName: string }): Promise<UpdateDownloadResult>;
   minimizeApp(): Promise<void>;
   getSystemVolume(): Promise<{ volume: number }>;
   setSystemVolume(options: { volume: number }): Promise<void>;
   addListener(
     eventName: 'volumeChanged',
     listenerFunc: (data: { volume: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'updateDownloadProgress',
+    listenerFunc: (data: UpdateDownloadProgress) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'updateDownloadComplete',
+    listenerFunc: (data: { path: string; fileName: string; size: number }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'playbackAction',
@@ -132,6 +156,37 @@ export function checkNativeAppUpdate(): Promise<AppUpdateInfo> {
 
 export function openNativeExternalUrl(url: string): Promise<{ ok: boolean }> {
   return SonoraFolder.openExternalUrl({ url });
+}
+
+export function downloadAndInstallNativeUpdate(
+  url: string,
+  fileName: string
+): Promise<UpdateDownloadResult> {
+  return SonoraFolder.downloadAndInstallUpdate({ url, fileName });
+}
+
+export async function onUpdateDownloadProgress(
+  handler: (progress: UpdateDownloadProgress) => void
+): Promise<() => void> {
+  const handle = await SonoraFolder.addListener('updateDownloadProgress', (data) => {
+    if (data && typeof data.progress === 'number') {
+      handler(data);
+    }
+  });
+  return () => {
+    void handle.remove();
+  };
+}
+
+export async function onUpdateDownloadComplete(
+  handler: (data: { path: string; fileName: string; size: number }) => void
+): Promise<() => void> {
+  const handle = await SonoraFolder.addListener('updateDownloadComplete', (data) => {
+    if (data && data.path) handler(data);
+  });
+  return () => {
+    void handle.remove();
+  };
 }
 
 export function getNativeSystemVolume(): Promise<{ volume: number }> {

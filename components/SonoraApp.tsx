@@ -51,6 +51,7 @@ import {
 import {
   checkNativeAppUpdate,
   clearNativeFolders,
+  downloadAndInstallNativeUpdate,
   getNativeAppInfo,
   getNativeSystemVolume,
   isNativeAndroid,
@@ -60,6 +61,8 @@ import {
   onNativeMetadataBatch,
   onNativePlaybackAction,
   onNativeVolumeChanged,
+  onUpdateDownloadComplete,
+  onUpdateDownloadProgress,
   openNativeExternalUrl,
   pickNativeFolder,
   restoreNativeFolders,
@@ -91,6 +94,18 @@ import { RightPanel } from './RightPanel';
 import { Sidebar } from './Sidebar';
 import { Visualizer } from './Visualizer';
 import { cn } from '@/lib/utils';
+
+function compareVersionStrings(a: string, b: string): number {
+  const pa = a.split('.').map((p) => parseInt(p.replace(/[^0-9]/g, ''), 10) || 0);
+  const pb = b.split('.').map((p) => parseInt(p.replace(/[^0-9]/g, ''), 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = i < pa.length ? pa[i] : 0;
+    const vb = i < pb.length ? pb[i] : 0;
+    if (va !== vb) return va - vb;
+  }
+  return 0;
+}
 
 function safeReadJson<T>(key: string, fallback: T): T {
   try {
@@ -189,6 +204,8 @@ export function SonoraApp() {
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<number | null>(null);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [sleepMode, setSleepMode] = useState<'off' | 'end-of-track' | 'timer'>('off');
   const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
@@ -207,6 +224,9 @@ export function SonoraApp() {
   const pendingResumeRef = useRef<{ trackKey: string; time: number } | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const sleepBaseVolRef = useRef<number>(0.82);
+  const volumeRef = useRef<number>(0.82);
+  const mutedRef = useRef<boolean>(false);
+  const lastNonZeroVolRef = useRef<number>(0.82);
   const backHandlerRef = useRef<() => void>(() => {});
   const playbackHandlersRef = useRef<{
     togglePlay: () => Promise<void>;
@@ -258,9 +278,11 @@ export function SonoraApp() {
       if (Array.isArray(savedRecent)) setRecentKeys(savedRecent);
       const savedPlaylists = safeReadJson<Playlist[]>(STORAGE_KEYS.playlists, []);
       if (Array.isArray(savedPlaylists)) setPlaylists(savedPlaylists);
-      const savedVol = safeReadJson<number | null>(STORAGE_KEYS.volume, null);
-      if (typeof savedVol === 'number' && Number.isFinite(savedVol)) {
-        setVolume(clamp(savedVol, 0, 1));
+      if (!isNativeAndroid()) {
+        const savedVol = safeReadJson<number | null>(STORAGE_KEYS.volume, null);
+        if (typeof savedVol === 'number' && Number.isFinite(savedVol)) {
+          setVolume(clamp(savedVol, 0, 1));
+        }
       }
       const savedViz = safeReadJson<VisualizerMode | null>(STORAGE_KEYS.visualizerMode, null);
       if (savedViz === 'bars' || savedViz === 'wave') {
@@ -342,18 +364,46 @@ export function SonoraApp() {
   }, [playlists]);
 
   useEffect(() => {
-    if (audioRef.current) audioRef.current.volume = muted ? 0 : volume;
-    if (!hydratedRef.current) return;
+    volumeRef.current = volume;
+    mutedRef.current = muted;
+    if (volume > 0) lastNonZeroVolRef.current = volume;
+    if (audioRef.current) {
+      // On Android, hardware STREAM_MUSIC already controls output loudness; keep
+      // the HTMLAudioElement at unity gain unless muted so we don't attenuate twice.
+      audioRef.current.volume = muted ? 0 : isNativeAndroid() ? 1 : volume;
+    }
+    if (!hydratedRef.current || isNativeAndroid()) return;
     safeWriteJson(STORAGE_KEYS.volume, volume);
   }, [volume, muted]);
 
-  // Sync app volume to Android system media volume (app -> phone).
-  useEffect(() => {
-    if (!isNativeAndroid()) return;
-    setNativeSystemVolume(muted ? 0 : volume).catch(() => {});
-  }, [volume, muted]);
+  const handleVolumeChange = useCallback((nextVolume: number) => {
+    const clamped = clamp(nextVolume, 0, 1);
+    setMuted(clamped === 0);
+    setVolume(clamped);
+    if (isNativeAndroid()) {
+      setNativeSystemVolume(clamped).catch(() => {});
+    }
+  }, []);
 
-  // Sync Android system media volume back to app (phone -> app).
+  const handleToggleMute = useCallback(() => {
+    const nextMuted = !mutedRef.current;
+    const targetVol = volumeRef.current > 0
+      ? volumeRef.current
+      : lastNonZeroVolRef.current > 0
+        ? lastNonZeroVolRef.current
+        : 0.5;
+    setMuted(nextMuted);
+    if (!nextMuted && volumeRef.current <= 0) {
+      setVolume(targetVol);
+    }
+    if (isNativeAndroid()) {
+      setNativeSystemVolume(nextMuted ? 0 : targetVol).catch(() => {});
+    }
+  }, []);
+
+  // Sync Android system media volume back to app (phone -> app only).
+  // App -> phone sync happens solely in user-initiated handlers above so
+  // delayed Android volume broadcasts can never echo back into a feedback loop.
   useEffect(() => {
     if (!isNativeAndroid()) return;
     let disposed = false;
@@ -361,11 +411,18 @@ export function SonoraApp() {
     // Initial read so app slider matches the phone on launch.
     getNativeSystemVolume()
       .then(({ volume: sysVol }) => {
-        if (!disposed && typeof sysVol === 'number') setVolume(clamp(sysVol, 0, 1));
+        if (!disposed && typeof sysVol === 'number') {
+          const clamped = clamp(sysVol, 0, 1);
+          setVolume(clamped);
+          setMuted(clamped === 0);
+        }
       })
       .catch(() => {});
     onNativeVolumeChanged((sysVol) => {
-      if (!disposed) setVolume(clamp(sysVol, 0, 1));
+      if (disposed) return;
+      const clamped = clamp(sysVol, 0, 1);
+      setVolume(clamped);
+      setMuted(clamped === 0);
     })
       .then((off) => {
         if (disposed) off();
@@ -681,7 +738,7 @@ export function SonoraApp() {
       } else {
         el.currentTime = 0;
       }
-      el.volume = muted ? 0 : volume;
+      el.volume = muted ? 0 : isNativeAndroid() ? 1 : volume;
 
       if (autoPlay) {
         await ensureAudioReady();
@@ -965,20 +1022,19 @@ export function SonoraApp() {
         handleSeek((audioRef.current?.currentTime ?? 0) - 5);
       } else if (e.code === 'ArrowUp') {
         e.preventDefault();
-        setMuted(false);
-        setVolume((v) => clamp(Math.round((v + 0.05) * 100) / 100, 0, 1));
+        handleVolumeChange(Math.round((volumeRef.current + 0.05) * 100) / 100);
       } else if (e.code === 'ArrowDown') {
         e.preventDefault();
-        setVolume((v) => clamp(Math.round((v - 0.05) * 100) / 100, 0, 1));
+        handleVolumeChange(Math.round((volumeRef.current - 0.05) * 100) / 100);
       } else if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
-        setMuted((m) => !m);
+        handleToggleMute();
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSeek, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, sleepMenuOpen, sortMenuOpen, togglePlay]);
+  }, [handleSeek, handleToggleMute, handleVolumeChange, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, sleepMenuOpen, sortMenuOpen, togglePlay]);
 
   // Import pipeline (files, folders, drag and drop, .lrc auto-pairing)
 
@@ -1541,10 +1597,15 @@ export function SonoraApp() {
           json.name?.match(/v?([0-9]+(?:\.[0-9]+)+)/) ||
           json.tag_name?.match(/v?([0-9]+(?:\.[0-9]+)+)/);
         const latestVersion = match?.[1] || '';
+        const currentVersion = appVersion ?? 'web';
+        const hasUpdate =
+          latestVersion !== '' &&
+          currentVersion !== 'web' &&
+          compareVersionStrings(latestVersion, currentVersion) > 0;
         info = {
-          currentVersion: appVersion ?? 'web',
+          currentVersion,
           latestVersion: latestVersion || 'latest',
-          hasUpdate: Boolean(apk?.browser_download_url),
+          hasUpdate,
           apkName: apk?.name,
           downloadUrl: apk?.browser_download_url || releaseUrl,
           releaseUrl,
@@ -1566,16 +1627,55 @@ export function SonoraApp() {
   }, [appVersion, showToast]);
 
   const handleDownloadUpdate = useCallback(() => {
-    if (!availableUpdate) return;
+    if (!availableUpdate || downloadingUpdate) return;
     const targetUrl = availableUpdate.downloadUrl || availableUpdate.releaseUrl;
     if (isNativeAndroid()) {
-      void openNativeExternalUrl(targetUrl).catch(() => {
-        showToast('Could not open update link');
-      });
+      const fileName = availableUpdate.apkName || 'sonora-update.apk';
+      setDownloadingUpdate(true);
+      setUpdateProgress(0);
+      void downloadAndInstallNativeUpdate(targetUrl, fileName)
+        .then((result) => {
+          if (result.installPrompted === false) {
+            showToast('Downloaded. Open the APK to install.');
+          } else {
+            showToast('Update downloaded. Confirm the install prompt.');
+          }
+        })
+        .catch(() => {
+          showToast('Could not download update');
+        })
+        .finally(() => {
+          setDownloadingUpdate(false);
+          setUpdateProgress(null);
+        });
     } else {
       window.open(targetUrl, '_blank', 'noopener,noreferrer');
     }
-  }, [availableUpdate, showToast]);
+  }, [availableUpdate, downloadingUpdate, showToast]);
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let cleanupProgress: (() => void) | null = null;
+    let cleanupComplete: (() => void) | null = null;
+    let cancelled = false;
+    void onUpdateDownloadProgress((data) => {
+      if (!cancelled) setUpdateProgress(Math.max(0, Math.min(100, Math.round(data.progress))));
+    }).then((cleanup) => {
+      if (cancelled) cleanup();
+      else cleanupProgress = cleanup;
+    });
+    void onUpdateDownloadComplete(() => {
+      if (!cancelled) setUpdateProgress(100);
+    }).then((cleanup) => {
+      if (cancelled) cleanup();
+      else cleanupComplete = cleanup;
+    });
+    return () => {
+      cancelled = true;
+      cleanupProgress?.();
+      cleanupComplete?.();
+    };
+  }, []);
 
   // Drag & drop handlers
   const handleDragEnter = (e: React.DragEvent) => {
@@ -1686,7 +1786,7 @@ export function SonoraApp() {
     (mode: 'off' | 'end-of-track' | number) => {
       setSleepMenuOpen(false);
       if (audioRef.current) {
-        audioRef.current.volume = muted ? 0 : volume;
+        audioRef.current.volume = muted ? 0 : isNativeAndroid() ? 1 : volume;
       }
       if (mode === 'off') {
         setSleepMode('off');
@@ -1702,7 +1802,7 @@ export function SonoraApp() {
         showToast('Stopping at end of track');
         return;
       }
-      sleepBaseVolRef.current = volume;
+      sleepBaseVolRef.current = isNativeAndroid() ? 1 : volume;
       setSleepMode('timer');
       setSleepEndsAt(Date.now() + mode * 60_000);
       setSleepRemainingSec(mode * 60);
@@ -2045,6 +2145,8 @@ export function SonoraApp() {
           appVersion={appVersion}
           checkingUpdate={checkingUpdate}
           availableUpdate={availableUpdate}
+          updateProgress={updateProgress}
+          downloadingUpdate={downloadingUpdate}
           onCheckForUpdate={() => void handleCheckForUpdate()}
           onDownloadUpdate={handleDownloadUpdate}
           language={language}
@@ -2845,11 +2947,8 @@ export function SonoraApp() {
         onPrev={() => void handlePrev()}
         onNext={() => void handleNext()}
         onSeek={handleSeek}
-        onVolumeChange={(v) => {
-          setMuted(false);
-          setVolume(clamp(v, 0, 1));
-        }}
-        onToggleMute={() => setMuted((m) => !m)}
+        onVolumeChange={handleVolumeChange}
+        onToggleMute={handleToggleMute}
         onToggleShuffle={() => {
           playedInShuffleRef.current.clear();
           setShuffle((s) => !s);
@@ -2929,11 +3028,8 @@ export function SonoraApp() {
         onPrev={() => void handlePrev()}
         onNext={() => void handleNext()}
         onSeek={handleSeek}
-        onVolumeChange={(v) => {
-          setMuted(false);
-          setVolume(clamp(v, 0, 1));
-        }}
-        onToggleMute={() => setMuted((m) => !m)}
+        onVolumeChange={handleVolumeChange}
+        onToggleMute={handleToggleMute}
         onToggleShuffle={() => {
           playedInShuffleRef.current.clear();
           setShuffle((s) => !s);

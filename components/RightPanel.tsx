@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   FileText,
   SlidersHorizontal,
@@ -80,6 +80,143 @@ export function RightPanel({
     [queue, currentTrack]
   );
 
+  // Animated display values: ease toward eq.bands (and 0 when bypassed on the curve)
+  // so preset switches, reset, and drags glide instead of snapping.
+  const [displayBands, setDisplayBands] = useState<number[]>(eq.bands);
+  const [curveBands, setCurveBands] = useState<number[]>(() =>
+    eq.bypass ? eq.bands.map(() => 0) : eq.bands
+  );
+  const [activeDragBand, setActiveDragBand] = useState<number | null>(null);
+  const displayBandsRef = useRef<number[]>(eq.bands);
+  const curveBandsRef = useRef<number[]>(eq.bypass ? eq.bands.map(() => 0) : eq.bands);
+  const lastDragPointRef = useRef<{ idx: number; db: number } | null>(null);
+
+  useEffect(() => {
+    const targetBands = eq.bands;
+    const targetCurve = eq.bypass ? eq.bands.map(() => 0) : eq.bands;
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let raf = 0;
+    if (reduceMotion) {
+      raf = requestAnimationFrame(() => {
+        displayBandsRef.current = targetBands;
+        curveBandsRef.current = targetCurve;
+        setDisplayBands(targetBands);
+        setCurveBands(targetCurve);
+      });
+      return () => cancelAnimationFrame(raf);
+    }
+
+    let lastTime = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+      const alpha = 1 - Math.exp(-dt * 9);
+
+      let settled = true;
+      const nextDisplay = displayBandsRef.current.map((v, i) => {
+        const target = targetBands[i] ?? 0;
+        const diff = target - v;
+        if (Math.abs(diff) <= 0.02) return target;
+        settled = false;
+        return v + diff * alpha;
+      });
+      const nextCurve = curveBandsRef.current.map((v, i) => {
+        const target = targetCurve[i] ?? 0;
+        const diff = target - v;
+        if (Math.abs(diff) <= 0.02) return target;
+        settled = false;
+        return v + diff * alpha;
+      });
+
+      displayBandsRef.current = nextDisplay;
+      curveBandsRef.current = nextCurve;
+      setDisplayBands(nextDisplay);
+      setCurveBands(nextCurve);
+
+      if (!settled) {
+        raf = requestAnimationFrame(tick);
+      }
+    };
+
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [eq.bands, eq.bypass]);
+
+  const { eqCurvePath, eqAreaPath } = useMemo(() => {
+    const w = 300;
+    const h = 64;
+    const padX = 10;
+    const count = curveBands.length;
+    if (count === 0) return { eqCurvePath: '', eqAreaPath: '' };
+    const step = (w - padX * 2) / (count - 1);
+    const pts = curveBands.map((db, i) => ({
+      x: padX + i * step,
+      y: h / 2 - (db / 12) * (h / 2 - 8),
+    }));
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 1; i < pts.length; i++) {
+      const prev = pts[i - 1];
+      const cur = pts[i];
+      const midX = (prev.x + cur.x) / 2;
+      d += ` C ${midX} ${prev.y}, ${midX} ${cur.y}, ${cur.x} ${cur.y}`;
+    }
+    const area = `${d} L ${pts[pts.length - 1].x} ${h / 2} L ${pts[0].x} ${h / 2} Z`;
+    return { eqCurvePath: d, eqAreaPath: area };
+  }, [curveBands]);
+
+  const applyEqPointer = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const w = 300;
+    const h = 64;
+    const padX = 10;
+    const count = eq.bands.length;
+    const step = (w - padX * 2) / (count - 1);
+    const relX = ((e.clientX - rect.left) / rect.width) * w;
+    const idx = Math.min(count - 1, Math.max(0, Math.round((relX - padX) / step)));
+    const relY = ((e.clientY - rect.top) / rect.height) * h;
+    const rawDb = ((h / 2 - relY) / (h / 2 - 8)) * 12;
+    const db = Math.round(Math.max(-12, Math.min(12, rawDb)) * 2) / 2;
+
+    setActiveDragBand(idx);
+    const prev = lastDragPointRef.current;
+    if (prev && Math.abs(idx - prev.idx) > 1) {
+      const dir = idx > prev.idx ? 1 : -1;
+      const span = Math.abs(idx - prev.idx);
+      for (let s = 1; s <= span; s++) {
+        const bIdx = prev.idx + dir * s;
+        const interp = prev.db + ((db - prev.db) * s) / span;
+        const snapped = Math.round(interp * 2) / 2;
+        onEqBandChange(bIdx, snapped);
+      }
+    } else {
+      onEqBandChange(idx, db);
+    }
+    lastDragPointRef.current = { idx, db };
+  };
+
+  const handleEqCurvePointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (eq.bypass) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    lastDragPointRef.current = null;
+    applyEqPointer(e);
+  };
+
+  const handleEqCurvePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (lastDragPointRef.current !== null) applyEqPointer(e);
+  };
+
+  const handleEqCurvePointerEnd = (e: ReactPointerEvent<SVGSVGElement>) => {
+    lastDragPointRef.current = null;
+    setActiveDragBand(null);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
   const activeLyricIndex = useMemo(() => {
     const lyrics = currentTrack?.lyrics;
     if (!lyrics || lyrics.length === 0) return -1;
@@ -103,27 +240,6 @@ export function RightPanel({
       });
     }
   }, [activeLyricIndex, tab, open]);
-
-  const eqCurvePath = useMemo(() => {
-    const w = 300;
-    const h = 64;
-    const padX = 10;
-    const step = (w - padX * 2) / (eq.bands.length - 1);
-    const pts = eq.bands.map((db, i) => {
-      const effective = eq.bypass ? 0 : db;
-      const x = padX + i * step;
-      const y = h / 2 - (effective / 12) * (h / 2 - 8);
-      return { x, y };
-    });
-    let d = `M ${pts[0].x} ${pts[0].y}`;
-    for (let i = 1; i < pts.length; i++) {
-      const prev = pts[i - 1];
-      const curr = pts[i];
-      const cx = (prev.x + curr.x) / 2;
-      d += ` C ${cx} ${prev.y}, ${cx} ${curr.y}, ${curr.x} ${curr.y}`;
-    }
-    return d;
-  }, [eq.bands, eq.bypass]);
 
   const tabs: Array<{ id: RightTab; label: string; icon: typeof FileText }> = [
     { id: 'lyrics', label: t.lyrics, icon: FileText },
@@ -342,16 +458,58 @@ export function RightPanel({
             </div>
 
             <div className="rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] px-2 py-2.5">
-              <svg viewBox="0 0 300 64" className="w-full h-14 overflow-visible" aria-hidden="true">
-                <line x1="10" y1="32" x2="290" y2="32" stroke="rgba(243,239,230,0.14)" strokeDasharray="3 3" />
-                <path
-                  d={eqCurvePath}
-                  fill="none"
-                  stroke={eq.bypass ? 'rgba(158,151,140,0.6)' : accentCss}
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                />
-              </svg>
+            <svg
+              viewBox="0 0 300 64"
+              className={cn(
+                'w-full h-16 overflow-visible touch-none select-none',
+                eq.bypass ? 'cursor-default' : 'cursor-pointer'
+              )}
+              role="slider"
+              aria-label="Equalizer curve (drag to adjust bands)"
+              aria-valuetext={`${eq.bands.length} bands, drag horizontally to pick a band and vertically to set gain`}
+              onPointerDown={handleEqCurvePointerDown}
+              onPointerMove={handleEqCurvePointerMove}
+              onPointerUp={handleEqCurvePointerEnd}
+              onPointerCancel={handleEqCurvePointerEnd}
+            >
+              <line x1="10" y1="32" x2="290" y2="32" stroke="rgba(243,239,230,0.14)" strokeDasharray="3 3" />
+              <path
+                d={eqAreaPath}
+                fill={eq.bypass ? 'rgba(158,151,140,0.08)' : `rgba(${accent.r}, ${accent.g}, ${accent.b}, 0.16)`}
+              />
+              <path
+                d={eqCurvePath}
+                fill="none"
+                stroke={eq.bypass ? 'rgba(158,151,140,0.6)' : accentCss}
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+              {curveBands.map((db, idx) => {
+                const x = 10 + idx * ((300 - 20) / Math.max(1, eq.bands.length - 1));
+                const y = 32 - (db / 12) * 24;
+                const isActive = activeDragBand === idx;
+                return (
+                  <g key={EQ_LABELS[idx]}>
+                    {isActive && (
+                      <circle
+                        cx={x}
+                        cy={y}
+                        r={8}
+                        fill={`rgba(${accent.r}, ${accent.g}, ${accent.b}, 0.25)`}
+                      />
+                    )}
+                    <circle
+                      cx={x}
+                      cy={y}
+                      r={isActive ? 4.5 : 3.2}
+                      fill={eq.bypass ? '#9e978c' : '#f3efe6'}
+                      stroke="#0e0e0d"
+                      strokeWidth="1"
+                    />
+                  </g>
+                );
+              })}
+            </svg>
             </div>
 
             <div className="space-y-1.5">
@@ -399,7 +557,8 @@ export function RightPanel({
                 </div>
                 <div className="relative z-10 grid grid-cols-10 gap-1">
                   {eq.bands.map((val, idx) => {
-                    const pct = ((val + 12) / 24) * 100;
+                    const dbVal = displayBands[idx] ?? val;
+                    const pct = ((dbVal + 12) / 24) * 100;
                     const readout =
                       val === 0
                         ? '0'
@@ -412,11 +571,11 @@ export function RightPanel({
                         <div className="relative h-36 w-6 flex items-center justify-center">
                           <div className="w-1 h-full rounded-full bg-[#262521] relative overflow-hidden">
                             <div
-                              className="absolute inset-x-0 rounded-full transition-all duration-75"
+                              className="absolute inset-x-0 rounded-full"
                               style={{
                                 backgroundColor: eq.bypass ? '#756f66' : accentCss,
-                                bottom: val >= 0 ? '50%' : `${pct}%`,
-                                height: `${(Math.abs(val) / 24) * 100}%`,
+                                bottom: dbVal >= 0 ? '50%' : `${pct}%`,
+                                height: `${(Math.abs(dbVal) / 24) * 100}%`,
                               }}
                             />
                           </div>

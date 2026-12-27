@@ -107,6 +107,21 @@ function createWindow(port) {
   });
 }
 
+// Redirect user data (library DB, settings, lyric cache) off the C: drive.
+// Env var SONORA_DATA_DIR wins so a user can override without touching code;
+// otherwise app data goes to D:\Sonora Data (falls back to default if D: is
+// unavailable).
+try {
+  const override = process.env.SONORA_DATA_DIR;
+  const target = override && override.trim()
+    ? override.trim()
+    : path.join(process.env.SONORA_DATA_DRIVE || 'D:', 'Sonora Data');
+  fs.mkdirSync(target, {recursive: true});
+  app.setPath('userData', target);
+} catch (e) {
+  // Keep default %APPDATA% location if the drive is unavailable.
+}
+
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   const port = await startServer();

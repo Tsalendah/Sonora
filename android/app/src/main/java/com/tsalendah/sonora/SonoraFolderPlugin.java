@@ -2,6 +2,7 @@ package com.tsalendah.sonora;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -18,7 +19,9 @@ import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -101,7 +104,9 @@ public class SonoraFolderPlugin extends Plugin {
     private final AtomicLong clearGeneration = new AtomicLong(0);
     private boolean askedNotificationPermission = false;
     private BroadcastReceiver volumeReceiver = null;
-    private int lastKnownVolume = -1;
+    private volatile int lastKnownVolume = -1;
+    private volatile long lastAppVolumeSetAt = 0L;
+    private static final long APP_VOLUME_ECHO_GUARD_MS = 250L;
 
     @Override
     public void load() {
@@ -114,16 +119,29 @@ public class SonoraFolderPlugin extends Plugin {
         if (volumeReceiver != null) return;
         try {
             Context ctx = getContext().getApplicationContext();
+            AudioManager initAm = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (initAm != null) {
+                lastKnownVolume = initAm.getStreamVolume(AudioManager.STREAM_MUSIC);
+            }
             volumeReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
                     if (!"android.media.VOLUME_CHANGED_ACTION".equals(intent.getAction())) return;
+                    int streamType = intent.getIntExtra(
+                        "android.media.EXTRA_VOLUME_STREAM_TYPE",
+                        AudioManager.STREAM_MUSIC
+                    );
+                    if (streamType != AudioManager.STREAM_MUSIC) return;
                     AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
                     if (am == null) return;
                     int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
                     int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
                     if (max <= 0) return;
                     if (lastKnownVolume == cur) return;
+                    if (SystemClock.elapsedRealtime() - lastAppVolumeSetAt < APP_VOLUME_ECHO_GUARD_MS) {
+                        lastKnownVolume = cur;
+                        return;
+                    }
                     lastKnownVolume = cur;
                     double frac = (double) cur / (double) max;
                     JSObject data = new JSObject();
@@ -203,11 +221,17 @@ public class SonoraFolderPlugin extends Plugin {
                 return;
             }
             int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            am.setStreamVolume(
-                AudioManager.STREAM_MUSIC,
-                (int) Math.round(v * max),
-                0
-            );
+            if (max <= 0) {
+                call.resolve();
+                return;
+            }
+            int target = (int) Math.round(v * max);
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            lastKnownVolume = target;
+            lastAppVolumeSetAt = SystemClock.elapsedRealtime();
+            if (cur != target) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+            }
             call.resolve();
         } catch (Throwable t) {
             call.reject("Could not set system volume: " + t.getMessage());
@@ -224,6 +248,7 @@ public class SonoraFolderPlugin extends Plugin {
             }
             int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            lastKnownVolume = cur;
             JSObject res = new JSObject();
             res.put("volume", max > 0 ? (double) cur / (double) max : 0.0);
             call.resolve(res);
@@ -771,6 +796,118 @@ public class SonoraFolderPlugin extends Plugin {
             call.resolve(res);
         } catch (Throwable t) {
             call.reject("Could not open link: " + t.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void downloadAndInstallUpdate(PluginCall call) {
+        String url = call.getString("url", "");
+        String fileName = call.getString("fileName", "");
+        if (url == null || !url.startsWith("https://")) {
+            call.reject("Invalid URL");
+            return;
+        }
+        if (fileName == null || fileName.isEmpty() || !fileName.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+            fileName = "sonora-update.apk";
+        }
+
+        final Context ctx = getContext().getApplicationContext();
+        final String apkFileName = fileName;
+        try {
+            File targetDir = ctx.getExternalFilesDir(null);
+            if (targetDir == null) {
+                targetDir = ctx.getFilesDir();
+            }
+            if (!targetDir.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                targetDir.mkdirs();
+            }
+            final File destFile = new File(targetDir, apkFileName);
+
+            // Download directly to the app-private dir with a plain HTTP stream so
+            // we can track progress and re-use the file for the install intent.
+            executor.execute(() -> {
+                HttpURLConnection conn = null;
+                try {
+                    URL target = new URL(url);
+                    conn = (HttpURLConnection) target.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setInstanceFollowRedirects(true);
+
+                    int status = conn.getResponseCode();
+                    if (status < 200 || status >= 300) {
+                        call.reject("GitHub returned HTTP " + status);
+                        return;
+                    }
+
+                    long totalLength = conn.getContentLength();
+                    long downloaded = 0;
+                    int lastPercent = -1;
+                    try (InputStream is = conn.getInputStream();
+                         FileOutputStream fos = new FileOutputStream(destFile)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = is.read(buf)) != -1) {
+                            fos.write(buf, 0, n);
+                            downloaded += n;
+                            if (totalLength > 0) {
+                                int percent = (int) ((downloaded * 100) / totalLength);
+                                if (percent != lastPercent) {
+                                    lastPercent = percent;
+                                    JSObject progress = new JSObject();
+                                    progress.put("downloadId", apkFileName);
+                                    progress.put("progress", percent);
+                                    progress.put("downloaded", downloaded);
+                                    progress.put("total", totalLength);
+                                    notifyListeners("updateDownloadProgress", progress);
+                                }
+                            }
+                        }
+                    }
+
+                    JSObject done = new JSObject();
+                    done.put("path", destFile.getAbsolutePath());
+                    done.put("fileName", apkFileName);
+                    done.put("size", destFile.length());
+                    notifyListeners("updateDownloadComplete", done);
+
+                    // Hand off to the Android package installer. This requires the
+                    // user to have granted "Install unknown apps" for Sonora once.
+                    Uri apkUri;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        apkUri = androidx.core.content.FileProvider.getUriForFile(
+                            ctx, ctx.getPackageName() + ".fileprovider", destFile);
+                    } else {
+                        apkUri = Uri.fromFile(destFile);
+                    }
+
+                    Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
+                    install.setData(apkUri);
+                    install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        install.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
+                    }
+                    try {
+                        getContext().startActivity(install);
+                        done.put("installPrompted", true);
+                    } catch (Throwable t) {
+                        done.put("installPrompted", false);
+                        done.put("installError", t.getMessage());
+                    }
+                    call.resolve(done);
+                } catch (Throwable t) {
+                    //noinspection ResultOfMethodCallIgnored
+                    destFile.delete();
+                    call.reject("Could not download update: " + t.getMessage());
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            });
+        } catch (Throwable t) {
+            call.reject("Could not start update download: " + t.getMessage());
         }
     }
 

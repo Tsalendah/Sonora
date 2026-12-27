@@ -39,6 +39,8 @@ interface SidebarProps {
   appVersion?: string | null;
   checkingUpdate?: boolean;
   availableUpdate?: AppUpdateInfo | null;
+  updateProgress?: number | null;
+  downloadingUpdate?: boolean;
   onCheckForUpdate?: () => void;
   onDownloadUpdate?: () => void;
   language: Language;
@@ -65,6 +67,8 @@ export function Sidebar({
   appVersion,
   checkingUpdate,
   availableUpdate,
+  updateProgress,
+  downloadingUpdate,
   onCheckForUpdate,
   onDownloadUpdate,
   language,
@@ -323,13 +327,34 @@ export function Sidebar({
             <p className="text-xs font-medium text-[#f3efe6] truncate">
               {t.updateAvailable(availableUpdate.latestVersion)}
             </p>
+            {downloadingUpdate && updateProgress !== null && (
+              <div
+                className="h-1.5 w-full overflow-hidden rounded-full bg-[rgba(243,239,230,0.12)]"
+                role="progressbar"
+                aria-valuenow={updateProgress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className="h-full rounded-full bg-[#f3efe6] transition-[width] duration-200"
+                  style={{ width: `${updateProgress}%` }}
+                />
+              </div>
+            )}
             <button
               type="button"
               onClick={onDownloadUpdate}
-              className="w-full flex items-center justify-center gap-1.5 min-h-[40px] lg:min-h-[32px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+              disabled={downloadingUpdate}
+              className="w-full flex items-center justify-center gap-1.5 min-h-[40px] lg:min-h-[32px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{t.downloadApk}</span>
+              <span>
+                {downloadingUpdate
+                  ? typeof updateProgress === 'number' && updateProgress > 0
+                    ? `${updateProgress}%`
+                    : '...'
+                  : t.downloadApk}
+              </span>
             </button>
           </div>
         )}

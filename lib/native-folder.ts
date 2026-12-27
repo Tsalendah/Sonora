@@ -67,6 +67,12 @@ interface SonoraFolderPlugin {
   checkForUpdate(): Promise<AppUpdateInfo>;
   openExternalUrl(options: { url: string }): Promise<{ ok: boolean }>;
   minimizeApp(): Promise<void>;
+  getSystemVolume(): Promise<{ volume: number }>;
+  setSystemVolume(options: { volume: number }): Promise<void>;
+  addListener(
+    eventName: 'volumeChanged',
+    listenerFunc: (data: { volume: number }) => void
+  ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'playbackAction',
     listenerFunc: (data: { action: NativePlaybackAction; positionMs?: number }) => void
@@ -128,8 +134,30 @@ export function openNativeExternalUrl(url: string): Promise<{ ok: boolean }> {
   return SonoraFolder.openExternalUrl({ url });
 }
 
+export function getNativeSystemVolume(): Promise<{ volume: number }> {
+  return SonoraFolder.getSystemVolume();
+}
+
+export function setNativeSystemVolume(volume: number): Promise<void> {
+  const clamped = Math.max(0, Math.min(1, volume));
+  return SonoraFolder.setSystemVolume({ volume: clamped });
+}
+
 export function minimizeNativeApp(): Promise<void> {
   return SonoraFolder.minimizeApp();
+}
+
+export async function onNativeVolumeChanged(
+  handler: (volume: number) => void
+): Promise<() => void> {
+  const handle = await SonoraFolder.addListener('volumeChanged', (data) => {
+    if (data && typeof data.volume === 'number') {
+      handler(data.volume);
+    }
+  });
+  return () => {
+    void handle.remove();
+  };
 }
 
 export async function onNativeBackButton(handler: () => void): Promise<() => void> {

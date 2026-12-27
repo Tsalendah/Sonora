@@ -143,6 +143,8 @@ export function PlayerBar({
           }}
           onPointerUp={commitScrub}
           onPointerCancel={commitScrub}
+          onLostPointerCapture={commitScrub}
+          onBlur={commitScrub}
           disabled={!currentTrack}
           aria-label="Seek track position"
           className="absolute -inset-y-5 inset-x-0 w-full opacity-0 cursor-pointer disabled:cursor-not-allowed touch-none"
@@ -311,6 +313,8 @@ export function PlayerBar({
                 }}
                 onPointerUp={commitScrub}
                 onPointerCancel={commitScrub}
+                onLostPointerCapture={commitScrub}
+                onBlur={commitScrub}
                 disabled={!currentTrack}
                 aria-label="Seek track position"
                 className="sonora-range relative z-10 w-full touch-none"

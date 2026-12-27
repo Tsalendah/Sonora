@@ -2,9 +2,11 @@ package com.tsalendah.sonora;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
 import android.content.pm.PackageInfo;
@@ -12,6 +14,7 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
@@ -97,15 +100,60 @@ public class SonoraFolderPlugin extends Plugin {
     private final Object cacheLock = new Object();
     private final AtomicLong clearGeneration = new AtomicLong(0);
     private boolean askedNotificationPermission = false;
+    private BroadcastReceiver volumeReceiver = null;
+    private int lastKnownVolume = -1;
 
     @Override
     public void load() {
         super.load();
         activeInstance = this;
+        registerVolumeReceiver();
+    }
+
+    private void registerVolumeReceiver() {
+        if (volumeReceiver != null) return;
+        try {
+            Context ctx = getContext().getApplicationContext();
+            volumeReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (!"android.media.VOLUME_CHANGED_ACTION".equals(intent.getAction())) return;
+                    AudioManager am = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+                    if (am == null) return;
+                    int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                    int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    if (max <= 0) return;
+                    if (lastKnownVolume == cur) return;
+                    lastKnownVolume = cur;
+                    double frac = (double) cur / (double) max;
+                    JSObject data = new JSObject();
+                    data.put("volume", frac);
+                    notifyListeners("volumeChanged", data);
+                }
+            };
+            IntentFilter filter = new IntentFilter("android.media.VOLUME_CHANGED_ACTION");
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ctx.registerReceiver(volumeReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                ctx.registerReceiver(volumeReceiver, filter);
+            }
+        } catch (Throwable ignored) {
+            volumeReceiver = null;
+        }
+    }
+
+    private void unregisterVolumeReceiver() {
+        if (volumeReceiver == null) return;
+        try {
+            getContext().getApplicationContext().unregisterReceiver(volumeReceiver);
+        } catch (Throwable ignored) {
+        }
+        volumeReceiver = null;
     }
 
     @Override
     protected void handleOnDestroy() {
+        unregisterVolumeReceiver();
         if (activeInstance == this) {
             activeInstance = null;
         }
@@ -138,6 +186,50 @@ public class SonoraFolderPlugin extends Plugin {
         if (plugin == null || !plugin.hasListeners("backButton")) return false;
         plugin.notifyListeners("backButton", new JSObject());
         return true;
+    }
+
+    @PluginMethod
+    public void setSystemVolume(PluginCall call) {
+        Double vol = call.getDouble("volume");
+        if (vol == null) {
+            call.reject("volume is required");
+            return;
+        }
+        double v = Math.max(0.0, Math.min(1.0, vol));
+        try {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                call.reject("AudioManager unavailable");
+                return;
+            }
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            am.setStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                (int) Math.round(v * max),
+                0
+            );
+            call.resolve();
+        } catch (Throwable t) {
+            call.reject("Could not set system volume: " + t.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void getSystemVolume(PluginCall call) {
+        try {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) {
+                call.reject("AudioManager unavailable");
+                return;
+            }
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            JSObject res = new JSObject();
+            res.put("volume", max > 0 ? (double) cur / (double) max : 0.0);
+            call.resolve(res);
+        } catch (Throwable t) {
+            call.reject("Could not read system volume: " + t.getMessage());
+        }
     }
 
     @PluginMethod

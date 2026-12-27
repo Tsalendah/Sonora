@@ -212,6 +212,8 @@ export function NowPlayingSheet({
               }}
               onPointerUp={commitScrub}
               onPointerCancel={commitScrub}
+              onLostPointerCapture={commitScrub}
+              onBlur={commitScrub}
               aria-label="Seek track position"
               className="sonora-range relative z-10 w-full touch-none"
             />

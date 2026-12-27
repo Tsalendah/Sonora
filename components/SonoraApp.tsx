@@ -52,16 +52,19 @@ import {
   checkNativeAppUpdate,
   clearNativeFolders,
   getNativeAppInfo,
+  getNativeSystemVolume,
   isNativeAndroid,
   minimizeNativeApp,
   onNativeBackButton,
   onNativeFolderImported,
   onNativeMetadataBatch,
   onNativePlaybackAction,
+  onNativeVolumeChanged,
   openNativeExternalUrl,
   pickNativeFolder,
   restoreNativeFolders,
   setNativePlaybackState,
+  setNativeSystemVolume,
   type AppUpdateInfo,
   type NativeFolderResult,
   type NativeMetadataUpdate,
@@ -343,6 +346,37 @@ export function SonoraApp() {
     if (!hydratedRef.current) return;
     safeWriteJson(STORAGE_KEYS.volume, volume);
   }, [volume, muted]);
+
+  // Sync app volume to Android system media volume (app -> phone).
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    setNativeSystemVolume(muted ? 0 : volume).catch(() => {});
+  }, [volume, muted]);
+
+  // Sync Android system media volume back to app (phone -> app).
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let disposed = false;
+    let cleanup: (() => void) | null = null;
+    // Initial read so app slider matches the phone on launch.
+    getNativeSystemVolume()
+      .then(({ volume: sysVol }) => {
+        if (!disposed && typeof sysVol === 'number') setVolume(clamp(sysVol, 0, 1));
+      })
+      .catch(() => {});
+    onNativeVolumeChanged((sysVol) => {
+      if (!disposed) setVolume(clamp(sysVol, 0, 1));
+    })
+      .then((off) => {
+        if (disposed) off();
+        else cleanup = off;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (cleanup) cleanup();
+    };
+  }, []);
 
   useEffect(() => {
     if (!hydratedRef.current) return;

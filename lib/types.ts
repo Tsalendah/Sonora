@@ -1,0 +1,56 @@
+export interface LyricLine {
+  time: number; // seconds
+  text: string;
+}
+
+export type AudioFormat = 'FLAC' | 'MP3' | 'WAV' | 'M4A' | 'OGG' | 'AUDIO';
+
+export interface Track {
+  id: string;
+  key: string; // stable fingerprint for favorites/playlists across reloads if re-imported
+  fileName: string;
+  title: string;
+  artist: string;
+  album: string;
+  format: AudioFormat;
+  duration: number; // seconds
+  fileSize: number; // bytes
+  url: string;
+  coverUrl?: string;
+  lyrics?: LyricLine[];
+  lyricsFileName?: string;
+  addedAt: number;
+  isDemo?: boolean;
+  /** Track whether url / coverUrl are blob URLs that need URL.revokeObjectURL */
+  isBlobUrl?: boolean;
+  isCoverBlobUrl?: boolean;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  trackKeys: string[];
+  createdAt: number;
+}
+
+export type EqPresetId = 'flat' | 'deep-warm-bass' | 'vocal-boost' | 'bass-punch' | 'custom';
+
+export interface EqState {
+  preset: EqPresetId;
+  bands: number[]; // 10 values in dB (-12 to +12)
+  preamp: number; // dB (-12 to +12)
+  bypass: boolean;
+}
+
+export type NavView = 'all' | 'favorites' | 'recent' | 'playlists' | `playlist:${string}`;
+export type RightTab = 'lyrics' | 'equalizer' | 'queue';
+export type SortField = 'title' | 'artist' | 'duration' | 'format';
+export type SortDir = 'asc' | 'desc';
+export type RepeatMode = 'off' | 'all' | 'one';
+export type VisualizerMode = 'bars' | 'wave';
+
+export interface DominantColor {
+  r: number;
+  g: number;
+  b: number;
+}

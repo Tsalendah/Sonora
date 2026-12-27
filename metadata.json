@@ -1,0 +1,6 @@
+{
+  "name": "Sonora",
+  "description": "Modern client-side audiophile local music player supporting FLAC, MP3, WAV, M4A, and OGG with 10-band Web Audio EQ, real-time visualizer, synced .lrc lyrics, and .m3u8 playlists.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

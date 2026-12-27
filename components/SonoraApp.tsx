@@ -337,11 +337,26 @@ export function SonoraApp() {
     };
   }, []);
 
-  // Persist changes to localStorage only after hydration finishes
+  // Persist changes to localStorage only after hydration finishes.
+  // eq writes are debounced so dragging the EQ sliders does not
+  // stringify + write localStorage and push 11 AudioParams every pointermove.
+  const eqWriteTimerRef = useRef<number | null>(null);
+  const eqRef = useRef(eq);
+  eqRef.current = eq;
   useEffect(() => {
     if (!hydratedRef.current) return;
-    safeWriteJson(STORAGE_KEYS.eq, eq);
     audioEngine.applyEq(eq);
+    if (eqWriteTimerRef.current !== null) window.clearTimeout(eqWriteTimerRef.current);
+    eqWriteTimerRef.current = window.setTimeout(() => {
+      eqWriteTimerRef.current = null;
+      safeWriteJson(STORAGE_KEYS.eq, eqRef.current);
+    }, 300);
+    return () => {
+      if (eqWriteTimerRef.current !== null) {
+        window.clearTimeout(eqWriteTimerRef.current);
+        eqWriteTimerRef.current = null;
+      }
+    };
   }, [eq]);
 
   useEffect(() => {
@@ -715,9 +730,8 @@ export function SonoraApp() {
     const el = audioRef.current;
     if (!el) return;
     audioEngine.init(el);
-    audioEngine.applyEq(eq);
     await audioEngine.resume();
-  }, [eq]);
+  }, []);
 
   const playTrack = useCallback(
     async (track: Track, autoPlay = true, nextQueueIds?: string[]) => {

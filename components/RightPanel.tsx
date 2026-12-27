@@ -117,10 +117,12 @@ export function RightPanel({
       const alpha = 1 - Math.exp(-dt * 9);
 
       let settled = true;
+      let changed = false;
       const nextDisplay = displayBandsRef.current.map((v, i) => {
         const target = targetBands[i] ?? 0;
         const diff = target - v;
         if (Math.abs(diff) <= 0.02) return target;
+        changed = true;
         settled = false;
         return v + diff * alpha;
       });
@@ -128,14 +130,17 @@ export function RightPanel({
         const target = targetCurve[i] ?? 0;
         const diff = target - v;
         if (Math.abs(diff) <= 0.02) return target;
+        changed = true;
         settled = false;
         return v + diff * alpha;
       });
 
-      displayBandsRef.current = nextDisplay;
-      curveBandsRef.current = nextCurve;
-      setDisplayBands(nextDisplay);
-      setCurveBands(nextCurve);
+      if (changed) {
+        displayBandsRef.current = nextDisplay;
+        curveBandsRef.current = nextCurve;
+        setDisplayBands(nextDisplay);
+        setCurveBands(nextCurve);
+      }
 
       if (!settled) {
         raf = requestAnimationFrame(tick);

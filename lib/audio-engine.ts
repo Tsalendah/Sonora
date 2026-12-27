@@ -93,6 +93,16 @@ export class SonoraAudioEngine {
   }
 
   applyEq(eq: EqState): void {
+    const prev = this.lastEq;
+    if (
+      prev &&
+      prev.bypass === eq.bypass &&
+      prev.preamp === eq.preamp &&
+      prev.bands.length === eq.bands.length &&
+      prev.bands.every((v, i) => v === eq.bands[i])
+    ) {
+      return;
+    }
     this.lastEq = eq;
     if (!this.ctx || !this.preampNode || this.filters.length === 0) return;
 

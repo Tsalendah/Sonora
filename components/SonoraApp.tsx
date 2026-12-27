@@ -48,6 +48,13 @@ import {
   probeAudioDuration,
   readAudioMetadata,
 } from '@/lib/metadata';
+import {
+  clearNativeFolders,
+  isNativeAndroid,
+  pickNativeFolder,
+  restoreNativeFolders,
+  type NativeFolderResult,
+} from '@/lib/native-folder';
 import type {
   AudioFormat,
   DominantColor,
@@ -744,6 +751,148 @@ export function SonoraApp() {
     }
   };
 
+  const ingestNativeFolderResult = useCallback(
+    (result: NativeFolderResult, silentIfEmpty = false) => {
+      if (result.cancelled) return;
+
+      const lrcMap = new Map<string, { raw: string; fileName: string }>();
+      for (const lf of result.lyrics) {
+        if (lf.name && lf.text) {
+          lrcMap.set(normalizeBaseKey(lf.name), { raw: lf.text, fileName: lf.name });
+        }
+      }
+
+      const existingKeys = new Set(tracksRef.current.map((t) => t.key));
+      const newTracks: Track[] = [];
+      for (const item of result.tracks) {
+        const key = makeTrackKey(item.fileName, item.size);
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+
+        const fallback = parseFileNameFallback(item.fileName);
+        const matchedLrc = lrcMap.get(normalizeBaseKey(item.fileName));
+        const absUrl = new URL(item.url, window.location.origin).href;
+        const absCoverUrl = item.coverUrl
+          ? new URL(item.coverUrl, window.location.origin).href
+          : undefined;
+
+        newTracks.push({
+          id: `trk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          key,
+          fileName: item.fileName,
+          title: item.title || fallback.title,
+          artist: item.artist || fallback.artist,
+          album: item.album || 'Local Library',
+          format: detectFormat(item.fileName),
+          duration: item.duration ?? 0,
+          fileSize: item.size,
+          url: absUrl,
+          coverUrl: absCoverUrl,
+          lyrics: matchedLrc ? parseLrc(matchedLrc.raw) : undefined,
+          lyricsFileName: matchedLrc?.fileName,
+          addedAt: Date.now(),
+          isBlobUrl: false,
+          isCoverBlobUrl: false,
+        });
+      }
+
+      const pairedExisting =
+        lrcMap.size > 0
+          ? tracksRef.current.filter((t) => lrcMap.has(normalizeBaseKey(t.fileName))).length
+          : 0;
+      const pairedNew = newTracks.filter((t) => Boolean(t.lyrics)).length;
+      const totalPaired = pairedNew + pairedExisting;
+
+      if (lrcMap.size > 0) {
+        setTracks((prev) => {
+          const updated = prev.map((t) => {
+            const match = lrcMap.get(normalizeBaseKey(t.fileName));
+            if (match) {
+              return {
+                ...t,
+                lyrics: parseLrc(match.raw),
+                lyricsFileName: match.fileName,
+              };
+            }
+            return t;
+          });
+          return [...updated, ...newTracks];
+        });
+      } else if (newTracks.length > 0) {
+        setTracks((prev) => [...prev, ...newTracks]);
+      }
+
+      if (newTracks.length > 0) {
+        setQueueIds((prev) => [...prev, ...newTracks.map((t) => t.id)]);
+        const msg =
+          newTracks.length === 1
+            ? `Imported "${newTracks[0].title}"`
+            : `Imported ${newTracks.length} tracks`;
+        const lrcNote = totalPaired > 0 ? ` · ${totalPaired} .lrc paired` : '';
+        showToast(msg + lrcNote);
+      } else if (pairedExisting > 0) {
+        showToast(`Paired ${pairedExisting} .lrc file${pairedExisting > 1 ? 's' : ''}`);
+      } else if (!silentIfEmpty) {
+        if (result.tracks.length === 0 && result.lyrics.length === 0) {
+          showToast('No supported audio files found in that folder');
+        } else {
+          showToast('Tracks are already in your library');
+        }
+      }
+    },
+    [showToast]
+  );
+
+  const handleImportFolderClick = useCallback(async () => {
+    if (!isNativeAndroid()) {
+      folderInputRef.current?.click();
+      return;
+    }
+
+    const myGen = importGenRef.current;
+    activeImportsRef.current += 1;
+    setImporting(true);
+    try {
+      const result = await pickNativeFolder();
+      if (importGenRef.current !== myGen) return;
+      ingestNativeFolderResult(result, false);
+    } catch {
+      if (importGenRef.current === myGen) {
+        showToast('Could not open or scan the selected folder');
+      }
+    } finally {
+      activeImportsRef.current = Math.max(0, activeImportsRef.current - 1);
+      if (activeImportsRef.current === 0) setImporting(false);
+    }
+  }, [ingestNativeFolderResult, showToast]);
+
+  // Restore persisted Android SAF folders once on app start
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let cancelled = false;
+    const myGen = importGenRef.current;
+    activeImportsRef.current += 1;
+    queueMicrotask(() => {
+      if (!cancelled) setImporting(true);
+    });
+    restoreNativeFolders()
+      .then((result) => {
+        if (!cancelled && importGenRef.current === myGen) {
+          ingestNativeFolderResult(result, true);
+        }
+      })
+      .catch(() => {
+        // Ignore restore failures if permissions were revoked by Android.
+      })
+      .finally(() => {
+        activeImportsRef.current = Math.max(0, activeImportsRef.current - 1);
+        if (!cancelled && activeImportsRef.current === 0) setImporting(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ingestNativeFolderResult]);
+
   const handleLoadDemoTrack = useCallback(async () => {
     setPlaybackError(null);
     const existing = tracksRef.current.find((t) => t.isDemo);
@@ -935,6 +1084,7 @@ export function SonoraApp() {
     setIsPlaying(false);
     setDuration(0);
     setPlaybackError(null);
+    if (isNativeAndroid()) void clearNativeFolders();
     showToast('Library cleared and object URLs released');
   };
 
@@ -1110,7 +1260,7 @@ export function SonoraApp() {
           recentCount={recentLoadedCount}
           playlists={playlists}
           onImportFiles={() => fileInputRef.current?.click()}
-          onImportFolder={() => folderInputRef.current?.click()}
+          onImportFolder={() => void handleImportFolderClick()}
           onCreatePlaylist={createPlaylist}
           onDeletePlaylist={deletePlaylist}
           onExportPlaylist={exportPlaylist}
@@ -1432,7 +1582,7 @@ export function SonoraApp() {
                   <div className="flex flex-wrap items-center justify-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => folderInputRef.current?.click()}
+                      onClick={() => void handleImportFolderClick()}
                       className="flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e0e0d]"
                     >
                       <FolderOpen className="h-4 w-4" aria-hidden="true" />

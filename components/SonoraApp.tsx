@@ -342,8 +342,8 @@ export function SonoraApp() {
   // stringify + write localStorage and push 11 AudioParams every pointermove.
   const eqWriteTimerRef = useRef<number | null>(null);
   const eqRef = useRef(eq);
-  eqRef.current = eq;
   useEffect(() => {
+    eqRef.current = eq;
     if (!hydratedRef.current) return;
     audioEngine.applyEq(eq);
     if (eqWriteTimerRef.current !== null) window.clearTimeout(eqWriteTimerRef.current);

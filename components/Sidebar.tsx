@@ -13,7 +13,9 @@ import {
   Download,
   X,
   RefreshCw,
+  ArrowUpCircle,
 } from 'lucide-react';
+import type { AppUpdateInfo } from '@/lib/native-folder';
 import type { NavView, Playlist } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -32,6 +34,11 @@ interface SidebarProps {
   onDeletePlaylist: (id: string) => void;
   onExportPlaylist: (playlist: Playlist) => void;
   onClearLibrary: () => void;
+  appVersion?: string | null;
+  checkingUpdate?: boolean;
+  availableUpdate?: AppUpdateInfo | null;
+  onCheckForUpdate?: () => void;
+  onDownloadUpdate?: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -51,6 +58,11 @@ export function Sidebar({
   onDeletePlaylist,
   onExportPlaylist,
   onClearLibrary,
+  appVersion,
+  checkingUpdate,
+  availableUpdate,
+  onCheckForUpdate,
+  onDownloadUpdate,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -266,8 +278,45 @@ export function Sidebar({
         </div>
       </div>
 
-      {totalTracks > 0 && (
-        <div className="p-3 border-t border-[rgba(243,239,230,0.08)]">
+      <div className="p-3 border-t border-[rgba(243,239,230,0.08)] space-y-2">
+        {availableUpdate?.hasUpdate && onDownloadUpdate && (
+          <div className="rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] p-2.5 space-y-2">
+            <p className="text-xs font-medium text-[#f3efe6] truncate">
+              Update v{availableUpdate.latestVersion} available
+            </p>
+            <button
+              type="button"
+              onClick={onDownloadUpdate}
+              className="w-full flex items-center justify-center gap-1.5 min-h-[40px] lg:min-h-[32px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Download APK</span>
+            </button>
+          </div>
+        )}
+
+        {onCheckForUpdate && (
+          <button
+            type="button"
+            disabled={checkingUpdate}
+            onClick={onCheckForUpdate}
+            className="w-full flex items-center justify-between gap-2 min-h-[44px] lg:min-h-[36px] px-3 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                {checkingUpdate ? 'Checking...' : 'Check for Update'}
+              </span>
+            </span>
+            {appVersion && (
+              <span className="font-mono text-[11px] tabular-nums text-[#9e978c] shrink-0">
+                v{appVersion}
+              </span>
+            )}
+          </button>
+        )}
+
+        {totalTracks > 0 && (
           <button
             type="button"
             onClick={onClearLibrary}
@@ -276,8 +325,8 @@ export function Sidebar({
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Clear Library</span>
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 

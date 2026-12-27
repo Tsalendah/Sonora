@@ -48,14 +48,18 @@ import {
   readAudioMetadata,
 } from '@/lib/metadata';
 import {
+  checkNativeAppUpdate,
   clearNativeFolders,
+  getNativeAppInfo,
   isNativeAndroid,
   onNativeFolderImported,
   onNativeMetadataBatch,
   onNativePlaybackAction,
+  openNativeExternalUrl,
   pickNativeFolder,
   restoreNativeFolders,
   setNativePlaybackState,
+  type AppUpdateInfo,
   type NativeFolderResult,
   type NativeMetadataUpdate,
 } from '@/lib/native-folder';
@@ -172,6 +176,9 @@ export function SonoraApp() {
     count: TRACK_PAGE_SIZE,
   });
   const [isAndroidApp, setIsAndroidApp] = useState(false);
+  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
   const [sleepMode, setSleepMode] = useState<'off' | 'end-of-track' | 'timer'>('off');
   const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
@@ -194,10 +201,12 @@ export function SonoraApp() {
     togglePlay: () => Promise<void>;
     handleNext: () => Promise<void>;
     handlePrev: () => Promise<void>;
+    handleSeek: (time: number) => void;
   }>({
     togglePlay: async () => {},
     handleNext: async () => {},
     handlePrev: async () => {},
+    handleSeek: () => {},
   });
 
   useEffect(() => {
@@ -354,22 +363,48 @@ export function SonoraApp() {
     [tracks, currentTrackId]
   );
 
+  const syncNativePlayback = useCallback(
+    (overridePosSec?: number, overrideDurSec?: number) => {
+      if (!isNativeAndroid()) return;
+      const el = audioRef.current;
+      const effectiveDur =
+        overrideDurSec !== undefined
+          ? overrideDurSec
+          : Number.isFinite(el?.duration) && (el?.duration ?? 0) > 0
+            ? (el?.duration ?? 0)
+            : duration > 0
+              ? duration
+              : currentTrack?.duration ?? 0;
+      const effectivePos =
+        overridePosSec !== undefined
+          ? overridePosSec
+          : Number.isFinite(el?.currentTime) && (el?.currentTime ?? 0) > 0
+            ? (el?.currentTime ?? 0)
+            : 0;
+      void setNativePlaybackState({
+        isPlaying,
+        hasTrack: Boolean(currentTrack),
+        title: currentTrack?.title,
+        artist: currentTrack?.artist,
+        album: currentTrack?.album,
+        duration: effectiveDur,
+        position: effectivePos,
+        coverUrl: currentTrack?.coverUrl,
+      }).catch(() => {});
+    },
+    [currentTrack, duration, isPlaying]
+  );
+
   // Keep Android foreground playback service in sync so audio survives screen lock
   useEffect(() => {
-    if (!isNativeAndroid()) return;
-    void setNativePlaybackState({
-      isPlaying,
-      hasTrack: Boolean(currentTrack),
-      title: currentTrack?.title,
-      artist: currentTrack?.artist,
-      album: currentTrack?.album,
-      duration: currentTrack?.duration,
-      coverUrl: currentTrack?.coverUrl,
-    }).catch(() => {});
-  }, [currentTrack, isPlaying]);
+    syncNativePlayback();
+  }, [syncNativePlayback]);
 
   useEffect(() => {
     if (!isNativeAndroid()) return;
+    getNativeAppInfo()
+      .then((info) => setAppVersion(info.versionName))
+      .catch(() => {});
     return () => {
       void setNativePlaybackState({ isPlaying: false, hasTrack: false }).catch(() => {});
     };
@@ -380,7 +415,7 @@ export function SonoraApp() {
     if (!isNativeAndroid()) return;
     let cleanup: (() => void) | null = null;
     let cancelled = false;
-    void onNativePlaybackAction((action) => {
+    void onNativePlaybackAction((action, positionMs) => {
       if (action === 'play') {
         if (audioRef.current?.paused) {
           void playbackHandlersRef.current.togglePlay();
@@ -397,6 +432,8 @@ export function SonoraApp() {
         void playbackHandlersRef.current.handleNext();
       } else if (action === 'prev') {
         void playbackHandlersRef.current.handlePrev();
+      } else if (action === 'seek' && typeof positionMs === 'number') {
+        playbackHandlersRef.current.handleSeek(positionMs / 1000);
       }
     }).then((fn) => {
       if (cancelled) fn();
@@ -590,13 +627,17 @@ export function SonoraApp() {
     }
   }, [activeQueueTracks, currentTrack, ensureAudioReady, playTrack]);
 
-  const handleSeek = useCallback((time: number) => {
-    const el = audioRef.current;
-    if (!el || !Number.isFinite(time)) return;
-    const maxDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
-    const clamped = clamp(time, 0, maxDur || 0);
-    el.currentTime = clamped;
-  }, [duration]);
+  const handleSeek = useCallback(
+    (time: number) => {
+      const el = audioRef.current;
+      if (!el || !Number.isFinite(time)) return;
+      const maxDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : duration;
+      const clamped = clamp(time, 0, maxDur || 0);
+      el.currentTime = clamped;
+      syncNativePlayback(clamped);
+    },
+    [duration, syncNativePlayback]
+  );
 
   const handleNext = useCallback(async () => {
     const list = activeQueueTracks;
@@ -682,8 +723,8 @@ export function SonoraApp() {
   }, [handleNext, repeat, showToast, sleepMode]);
 
   useEffect(() => {
-    playbackHandlersRef.current = { togglePlay, handleNext, handlePrev };
-  }, [togglePlay, handleNext, handlePrev]);
+    playbackHandlersRef.current = { togglePlay, handleNext, handlePrev, handleSeek };
+  }, [togglePlay, handleNext, handlePrev, handleSeek]);
 
   // OS MediaSession integration
   useEffect(() => {
@@ -1356,6 +1397,70 @@ export function SonoraApp() {
     }
   }, [currentTrack, showToast]);
 
+  const handleCheckForUpdate = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast('No internet connection');
+      return;
+    }
+    setCheckingUpdate(true);
+    try {
+      let info: AppUpdateInfo;
+      if (isNativeAndroid()) {
+        info = await checkNativeAppUpdate();
+      } else {
+        const res = await fetch('https://api.github.com/repos/Tsalendah/Sonora/releases/latest', {
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as {
+          name?: string;
+          tag_name?: string;
+          html_url?: string;
+          assets?: Array<{ name?: string; browser_download_url?: string }>;
+        };
+        const apk = json.assets?.find((a) => a.name?.toLowerCase().endsWith('.apk'));
+        const releaseUrl = json.html_url || 'https://github.com/Tsalendah/Sonora/releases/latest';
+        const match =
+          apk?.name?.match(/sonora-v([0-9]+(?:\.[0-9]+)*)\.apk/i) ||
+          json.name?.match(/v?([0-9]+(?:\.[0-9]+)+)/) ||
+          json.tag_name?.match(/v?([0-9]+(?:\.[0-9]+)+)/);
+        const latestVersion = match?.[1] || '';
+        info = {
+          currentVersion: appVersion ?? 'web',
+          latestVersion: latestVersion || 'latest',
+          hasUpdate: Boolean(apk?.browser_download_url),
+          apkName: apk?.name,
+          downloadUrl: apk?.browser_download_url || releaseUrl,
+          releaseUrl,
+        };
+      }
+
+      if (info.hasUpdate) {
+        setAvailableUpdate(info);
+        showToast(`Update v${info.latestVersion} available`);
+      } else {
+        setAvailableUpdate(null);
+        showToast(`Sonora v${info.currentVersion} is up to date`);
+      }
+    } catch {
+      showToast('Could not check for updates');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }, [appVersion, showToast]);
+
+  const handleDownloadUpdate = useCallback(() => {
+    if (!availableUpdate) return;
+    const targetUrl = availableUpdate.downloadUrl || availableUpdate.releaseUrl;
+    if (isNativeAndroid()) {
+      void openNativeExternalUrl(targetUrl).catch(() => {
+        showToast('Could not open update link');
+      });
+    } else {
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    }
+  }, [availableUpdate, showToast]);
+
   // Drag & drop handlers
   const handleDragEnter = (e: React.DragEvent) => {
     e.preventDefault();
@@ -1755,6 +1860,9 @@ export function SonoraApp() {
           persistLastPlayback();
         }}
         onEnded={handleTrackEnded}
+        onSeeked={(e) => {
+          syncNativePlayback(e.currentTarget.currentTime);
+        }}
         onError={() => {
           if (!currentTrack) return;
           setIsPlaying(false);
@@ -1814,6 +1922,11 @@ export function SonoraApp() {
           onDeletePlaylist={deletePlaylist}
           onExportPlaylist={exportPlaylist}
           onClearLibrary={clearLibrary}
+          appVersion={appVersion}
+          checkingUpdate={checkingUpdate}
+          availableUpdate={availableUpdate}
+          onCheckForUpdate={() => void handleCheckForUpdate()}
+          onDownloadUpdate={handleDownloadUpdate}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />

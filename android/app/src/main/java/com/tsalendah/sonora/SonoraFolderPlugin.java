@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -34,6 +35,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -49,6 +52,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 @CapacitorPlugin(name = "SonoraFolder")
@@ -61,6 +67,14 @@ public class SonoraFolderPlugin extends Plugin {
     private static final String PREF_TREE_URIS = "tree_uris";
     private static final String COVER_DIR_NAME = "sonora_covers";
     private static final String META_CACHE_FILE = "sonora_meta_cache.json";
+    private static final String GITHUB_LATEST_RELEASE_URL =
+        "https://api.github.com/repos/Tsalendah/Sonora/releases/latest";
+    private static final String GITHUB_RELEASES_PAGE =
+        "https://github.com/Tsalendah/Sonora/releases/latest";
+    private static final Pattern APK_VERSION_PATTERN =
+        Pattern.compile("sonora-v([0-9]+(?:\\.[0-9]+)*)\\.apk", Pattern.CASE_INSENSITIVE);
+    private static final Pattern GENERIC_VERSION_PATTERN =
+        Pattern.compile("v?([0-9]+(?:\\.[0-9]+)+)");
     private static final int MAX_SCAN_DEPTH = 8;
     private static final int META_BATCH_SIZE = 8;
     private static final int MAX_COVER_PX = 256;
@@ -107,6 +121,15 @@ public class SonoraFolderPlugin extends Plugin {
         if (plugin == null) return;
         JSObject data = new JSObject();
         data.put("action", action);
+        plugin.notifyListeners("playbackAction", data);
+    }
+
+    public static void dispatchSeek(long positionMs) {
+        SonoraFolderPlugin plugin = activeInstance;
+        if (plugin == null) return;
+        JSObject data = new JSObject();
+        data.put("action", "seek");
+        data.put("positionMs", Math.max(0L, positionMs));
         plugin.notifyListeners("playbackAction", data);
     }
 
@@ -460,6 +483,8 @@ public class SonoraFolderPlugin extends Plugin {
         String album = call.getString("album", "");
         Double durationSec = call.getDouble("duration", 0.0);
         long durationMs = (durationSec != null && durationSec > 0) ? Math.round(durationSec * 1000.0) : 0L;
+        Double positionSec = call.getDouble("position", 0.0);
+        long positionMs = (positionSec != null && positionSec > 0) ? Math.round(positionSec * 1000.0) : 0L;
         String coverUrl = call.getString("coverUrl", null);
         String coverPath = resolveCoverPath(coverUrl);
 
@@ -480,6 +505,7 @@ public class SonoraFolderPlugin extends Plugin {
         svc.putExtra(SonoraPlaybackService.EXTRA_ARTIST, artist);
         svc.putExtra(SonoraPlaybackService.EXTRA_ALBUM, album != null ? album : "");
         svc.putExtra(SonoraPlaybackService.EXTRA_DURATION_MS, durationMs);
+        svc.putExtra(SonoraPlaybackService.EXTRA_POSITION_MS, positionMs);
         if (coverPath != null) {
             svc.putExtra(SonoraPlaybackService.EXTRA_COVER_PATH, coverPath);
         }
@@ -528,6 +554,151 @@ public class SonoraFolderPlugin extends Plugin {
         if (qIdx >= 0) coverId = coverId.substring(0, qIdx);
         File file = COVER_MAP.get(coverId);
         return (file != null && file.exists()) ? file.getAbsolutePath() : null;
+    }
+
+    @PluginMethod
+    public void getAppInfo(PluginCall call) {
+        try {
+            Context ctx = getContext().getApplicationContext();
+            PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+            long versionCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                ? info.getLongVersionCode()
+                : info.versionCode;
+            JSObject res = new JSObject();
+            res.put("versionName", info.versionName != null ? info.versionName : "1.0.0");
+            res.put("versionCode", versionCode);
+            call.resolve(res);
+        } catch (Throwable t) {
+            call.reject("Could not read app info: " + t.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void checkForUpdate(PluginCall call) {
+        Context ctx = getContext().getApplicationContext();
+        executor.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                PackageInfo info = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0);
+                String currentVersion = info.versionName != null ? info.versionName : "1.0.0";
+
+                URL url = new URL(GITHUB_LATEST_RELEASE_URL);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "Sonora-Android");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(10000);
+
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    call.reject("GitHub returned HTTP " + status);
+                    return;
+                }
+
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (InputStream is = conn.getInputStream()) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        out.write(buf, 0, n);
+                    }
+                }
+
+                JSONObject json = new JSONObject(out.toString(StandardCharsets.UTF_8.name()));
+                String releaseName = json.optString("name", "");
+                String tagName = json.optString("tag_name", "");
+                String releaseUrl = json.optString("html_url", GITHUB_RELEASES_PAGE);
+
+                String apkName = "";
+                String downloadUrl = releaseUrl;
+                JSONArray assets = json.optJSONArray("assets");
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject asset = assets.optJSONObject(i);
+                        if (asset == null) continue;
+                        String name = asset.optString("name", "");
+                        if (name.toLowerCase(Locale.ROOT).endsWith(".apk")) {
+                            apkName = name;
+                            downloadUrl = asset.optString("browser_download_url", releaseUrl);
+                            break;
+                        }
+                    }
+                }
+
+                String latestVersion = extractVersion(apkName, releaseName, tagName);
+                boolean hasUpdate =
+                    !latestVersion.isEmpty() && compareVersions(latestVersion, currentVersion) > 0;
+
+                JSObject res = new JSObject();
+                res.put("currentVersion", currentVersion);
+                res.put("latestVersion", latestVersion.isEmpty() ? currentVersion : latestVersion);
+                res.put("hasUpdate", hasUpdate);
+                if (!apkName.isEmpty()) res.put("apkName", apkName);
+                res.put("downloadUrl", downloadUrl);
+                res.put("releaseUrl", releaseUrl);
+                call.resolve(res);
+            } catch (Throwable t) {
+                call.reject("Could not check for updates: " + t.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    @PluginMethod
+    public void openExternalUrl(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || !url.startsWith("https://")) {
+            call.reject("Invalid URL");
+            return;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            call.resolve(res);
+        } catch (Throwable t) {
+            call.reject("Could not open link: " + t.getMessage());
+        }
+    }
+
+    private static String extractVersion(String apkName, String releaseName, String tagName) {
+        if (apkName != null && !apkName.isEmpty()) {
+            Matcher m = APK_VERSION_PATTERN.matcher(apkName);
+            if (m.find()) return m.group(1);
+        }
+        if (releaseName != null && !releaseName.isEmpty()) {
+            Matcher m = GENERIC_VERSION_PATTERN.matcher(releaseName);
+            if (m.find()) return m.group(1);
+        }
+        if (tagName != null && !tagName.isEmpty()) {
+            Matcher m = GENERIC_VERSION_PATTERN.matcher(tagName);
+            if (m.find()) return m.group(1);
+        }
+        return "";
+    }
+
+    private static int compareVersions(String a, String b) {
+        String[] pa = a.split("\\.");
+        String[] pb = b.split("\\.");
+        int len = Math.max(pa.length, pb.length);
+        for (int i = 0; i < len; i++) {
+            int va = i < pa.length ? safeParseInt(pa[i]) : 0;
+            int vb = i < pb.length ? safeParseInt(pb[i]) : 0;
+            if (va != vb) return Integer.compare(va, vb);
+        }
+        return 0;
+    }
+
+    private static int safeParseInt(String part) {
+        try {
+            return Integer.parseInt(part.replaceAll("[^0-9]", ""));
+        } catch (Exception ignored) {
+            return 0;
+        }
     }
 
     private void saveTreeUri(Context ctx, String uriString) {

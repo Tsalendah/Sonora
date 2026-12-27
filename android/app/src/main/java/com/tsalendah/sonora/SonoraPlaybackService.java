@@ -22,6 +22,7 @@ import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import java.io.File;
 
 public class SonoraPlaybackService extends Service {
@@ -35,6 +36,7 @@ public class SonoraPlaybackService extends Service {
     public static final String EXTRA_ARTIST = "artist";
     public static final String EXTRA_ALBUM = "album";
     public static final String EXTRA_DURATION_MS = "durationMs";
+    public static final String EXTRA_POSITION_MS = "positionMs";
     public static final String EXTRA_COVER_PATH = "coverPath";
     public static final String EXTRA_IS_PLAYING = "isPlaying";
 
@@ -58,6 +60,8 @@ public class SonoraPlaybackService extends Service {
     private AudioFocusRequest focusRequest;
     private String lastCoverPath;
     private Bitmap lastCoverBitmap;
+    private boolean lastIsPlaying = false;
+    private long lastPositionMs = 0L;
 
     @Override
     public void onCreate() {
@@ -95,6 +99,13 @@ public class SonoraPlaybackService extends Service {
             @Override
             public void onSkipToPrevious() {
                 SonoraFolderPlugin.dispatchPlaybackAction("prev");
+            }
+
+            @Override
+            public void onSeekTo(long pos) {
+                lastPositionMs = Math.max(0L, pos);
+                updateSessionPlaybackState(lastIsPlaying, lastPositionMs);
+                SonoraFolderPlugin.dispatchSeek(lastPositionMs);
             }
 
             @Override
@@ -181,8 +192,11 @@ public class SonoraPlaybackService extends Service {
         String artist = intent.getStringExtra(EXTRA_ARTIST);
         String album = intent.getStringExtra(EXTRA_ALBUM);
         long durationMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L);
+        long positionMs = Math.max(0L, intent.getLongExtra(EXTRA_POSITION_MS, 0L));
         String coverPath = intent.getStringExtra(EXTRA_COVER_PATH);
         boolean isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, true);
+        lastIsPlaying = isPlaying;
+        lastPositionMs = positionMs;
 
         if (title == null || title.trim().isEmpty()) title = "Sonora";
         if (artist == null || artist.trim().isEmpty()) {
@@ -213,23 +227,7 @@ public class SonoraPlaybackService extends Service {
                 metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, coverBitmap);
             }
             mediaSession.setMetadata(metaBuilder.build());
-
-            long actions =
-                PlaybackState.ACTION_PLAY |
-                PlaybackState.ACTION_PAUSE |
-                PlaybackState.ACTION_PLAY_PAUSE |
-                PlaybackState.ACTION_SKIP_TO_PREVIOUS |
-                PlaybackState.ACTION_SKIP_TO_NEXT |
-                PlaybackState.ACTION_STOP;
-            PlaybackState state = new PlaybackState.Builder()
-                .setActions(actions)
-                .setState(
-                    isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                    PlaybackState.PLAYBACK_POSITION_UNKNOWN,
-                    isPlaying ? 1.0f : 0.0f
-                )
-                .build();
-            mediaSession.setPlaybackState(state);
+            updateSessionPlaybackState(isPlaying, positionMs);
         }
 
         Intent openApp = new Intent(this, MainActivity.class);
@@ -314,6 +312,28 @@ public class SonoraPlaybackService extends Service {
         }
 
         return START_NOT_STICKY;
+    }
+
+    private void updateSessionPlaybackState(boolean isPlaying, long positionMs) {
+        if (mediaSession == null) return;
+        long actions =
+            PlaybackState.ACTION_PLAY |
+            PlaybackState.ACTION_PAUSE |
+            PlaybackState.ACTION_PLAY_PAUSE |
+            PlaybackState.ACTION_SKIP_TO_PREVIOUS |
+            PlaybackState.ACTION_SKIP_TO_NEXT |
+            PlaybackState.ACTION_SEEK_TO |
+            PlaybackState.ACTION_STOP;
+        PlaybackState state = new PlaybackState.Builder()
+            .setActions(actions)
+            .setState(
+                isPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                Math.max(0L, positionMs),
+                isPlaying ? 1.0f : 0.0f,
+                SystemClock.elapsedRealtime()
+            )
+            .build();
+        mediaSession.setPlaybackState(state);
     }
 
     private Bitmap loadCoverBitmap(String coverPath) {

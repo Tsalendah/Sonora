@@ -33,7 +33,21 @@ export interface NativeFolderResult {
   error?: string;
 }
 
-export type NativePlaybackAction = 'play' | 'pause' | 'toggle' | 'next' | 'prev';
+export interface NativeAppInfo {
+  versionName: string;
+  versionCode: number;
+}
+
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  apkName?: string;
+  downloadUrl: string;
+  releaseUrl: string;
+}
+
+export type NativePlaybackAction = 'play' | 'pause' | 'toggle' | 'next' | 'prev' | 'seek';
 
 interface SonoraFolderPlugin {
   pickFolder(): Promise<NativeFolderResult>;
@@ -46,11 +60,15 @@ interface SonoraFolderPlugin {
     artist?: string;
     album?: string;
     duration?: number;
+    position?: number;
     coverUrl?: string;
   }): Promise<void>;
+  getAppInfo(): Promise<NativeAppInfo>;
+  checkForUpdate(): Promise<AppUpdateInfo>;
+  openExternalUrl(options: { url: string }): Promise<{ ok: boolean }>;
   addListener(
     eventName: 'playbackAction',
-    listenerFunc: (data: { action: NativePlaybackAction }) => void
+    listenerFunc: (data: { action: NativePlaybackAction; positionMs?: number }) => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'metadataBatch',
@@ -87,16 +105,29 @@ export function setNativePlaybackState(options: {
   artist?: string;
   album?: string;
   duration?: number;
+  position?: number;
   coverUrl?: string;
 }): Promise<void> {
   return SonoraFolder.setPlaybackState(options);
 }
 
+export function getNativeAppInfo(): Promise<NativeAppInfo> {
+  return SonoraFolder.getAppInfo();
+}
+
+export function checkNativeAppUpdate(): Promise<AppUpdateInfo> {
+  return SonoraFolder.checkForUpdate();
+}
+
+export function openNativeExternalUrl(url: string): Promise<{ ok: boolean }> {
+  return SonoraFolder.openExternalUrl({ url });
+}
+
 export async function onNativePlaybackAction(
-  handler: (action: NativePlaybackAction) => void
+  handler: (action: NativePlaybackAction, positionMs?: number) => void
 ): Promise<() => void> {
   const handle = await SonoraFolder.addListener('playbackAction', (data) => {
-    if (data?.action) handler(data.action);
+    if (data?.action) handler(data.action, data.positionMs);
   });
   return () => {
     void handle.remove();

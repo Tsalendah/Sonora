@@ -6,6 +6,7 @@ import {
   SlidersHorizontal,
   ListEnd,
   Upload,
+  Globe,
   RotateCcw,
   Power,
   X,
@@ -28,6 +29,8 @@ interface RightPanelProps {
   accent: DominantColor;
   onSeek: (time: number) => void;
   onLoadLrcClick: () => void;
+  fetchingLyrics: boolean;
+  onFetchOnlineLyrics: () => void;
   eq: EqState;
   onEqBandChange: (index: number, db: number) => void;
   onEqPreampChange: (db: number) => void;
@@ -50,6 +53,8 @@ export function RightPanel({
   accent,
   onSeek,
   onLoadLrcClick,
+  fetchingLyrics,
+  onFetchOnlineLyrics,
   eq,
   onEqBandChange,
   onEqPreampChange,
@@ -174,18 +179,30 @@ export function RightPanel({
                 </p>
                 <p className="text-[11px] text-[#9e978c] truncate">
                   {currentTrack?.lyricsFileName ??
-                    (currentTrack ? currentTrack.artist : 'Load .lrc synced lyrics')}
+                    (currentTrack ? currentTrack.artist : 'Load .lrc or search online')}
                 </p>
               </div>
-              <button
-                type="button"
-                disabled={!currentTrack}
-                onClick={onLoadLrcClick}
-                className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-              >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Load .LRC</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={!currentTrack || fetchingLyrics}
+                  onClick={onFetchOnlineLyrics}
+                  aria-label="Search lyrics online"
+                  className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] px-2.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                >
+                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{fetchingLyrics ? 'Searching...' : 'Online'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!currentTrack}
+                  onClick={onLoadLrcClick}
+                  className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] px-2.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>.LRC</span>
+                </button>
+              </div>
             </div>
 
             {currentTrack?.lyrics && currentTrack.lyrics.length > 0 ? (
@@ -224,13 +241,42 @@ export function RightPanel({
                   );
                 })}
               </div>
+            ) : currentTrack?.plainLyrics ? (
+              <div className="flex-1 overflow-y-auto px-4 py-6">
+                <p className="text-[11px] font-mono text-[#9e978c] mb-4">
+                  Plain lyrics (unsynced)
+                </p>
+                <p className="whitespace-pre-line text-sm text-[#e3ddd2] leading-7">
+                  {currentTrack.plainLyrics}
+                </p>
+              </div>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
                 <FileText className="h-8 w-8 text-[#9e978c] mb-3" strokeWidth={1.5} aria-hidden="true" />
-                <p className="text-sm font-medium text-[#f3efe6] mb-1">No synced lyrics</p>
+                <p className="text-sm font-medium text-[#f3efe6] mb-1">No lyrics loaded</p>
                 <p className="text-xs text-[#9e978c] max-w-[230px] leading-relaxed">
-                  Import a folder with matching .lrc files or use Load .LRC above to attach lyrics manually.
+                  Search online via LRCLIB or load a local .lrc file for synced lyrics.
                 </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!currentTrack || fetchingLyrics}
+                    onClick={onFetchOnlineLyrics}
+                    className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+                  >
+                    <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{fetchingLyrics ? 'Searching...' : 'Search Online'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!currentTrack}
+                    onClick={onLoadLrcClick}
+                    className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Load .LRC</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>

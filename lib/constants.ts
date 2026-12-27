@@ -62,6 +62,8 @@ export const STORAGE_KEYS = {
   volume: 'sonora:volume:v1',
   visualizerMode: 'sonora:viz-mode:v1',
   lastPlayback: 'sonora:last-playback:v1',
+  sort: 'sonora:sort:v1',
+  lyricsCache: 'sonora:lyrics-cache:v1',
 } as const;
 
 export const DEFAULT_ACCENT: DominantColor = { r: 217, g: 138, b: 68 }; // warm copper fallback

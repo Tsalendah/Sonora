@@ -33,7 +33,7 @@ export interface NativeFolderResult {
   error?: string;
 }
 
-export type NativePlaybackAction = 'pause' | 'toggle' | 'next' | 'prev';
+export type NativePlaybackAction = 'play' | 'pause' | 'toggle' | 'next' | 'prev';
 
 interface SonoraFolderPlugin {
   pickFolder(): Promise<NativeFolderResult>;
@@ -44,6 +44,9 @@ interface SonoraFolderPlugin {
     hasTrack?: boolean;
     title?: string;
     artist?: string;
+    album?: string;
+    duration?: number;
+    coverUrl?: string;
   }): Promise<void>;
   addListener(
     eventName: 'playbackAction',
@@ -82,6 +85,9 @@ export function setNativePlaybackState(options: {
   hasTrack?: boolean;
   title?: string;
   artist?: string;
+  album?: string;
+  duration?: number;
+  coverUrl?: string;
 }): Promise<void> {
   return SonoraFolder.setPlaybackState(options);
 }

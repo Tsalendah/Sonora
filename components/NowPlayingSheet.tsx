@@ -1,6 +1,6 @@
 'use client';
 
-import type { RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import {
   ChevronDown,
   Play,
@@ -78,13 +78,26 @@ export function NowPlayingSheet({
   onToggleSleepMenu,
 }: NowPlayingSheetProps) {
   const rawTime = useAudioTime(audioRef, open && Boolean(currentTrack));
+  const [scrubState, setScrubState] = useState<{ trackId: string; time: number } | null>(null);
+  const isScrubbingRef = useRef(false);
+  const scrubValueRef = useRef<number | null>(null);
 
   if (!open || !currentTrack) return null;
 
-  const currentTime = rawTime;
+  const displayedTime =
+    scrubState && scrubState.trackId === currentTrack.id ? scrubState.time : rawTime;
   const effectiveDuration = duration > 0 ? duration : currentTrack.duration ?? 0;
   const progressPct =
-    effectiveDuration > 0 ? Math.min(100, Math.max(0, (currentTime / effectiveDuration) * 100)) : 0;
+    effectiveDuration > 0 ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100)) : 0;
+
+  const commitScrub = () => {
+    if (!isScrubbingRef.current) return;
+    isScrubbingRef.current = false;
+    const target = scrubValueRef.current;
+    scrubValueRef.current = null;
+    setScrubState(null);
+    if (target !== null) onSeek(target);
+  };
   const effectiveVolume = muted ? 0 : volume;
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
   const VolumeIcon = effectiveVolume === 0 ? VolumeX : effectiveVolume < 0.5 ? Volume1 : Volume2;
@@ -179,14 +192,28 @@ export function NowPlayingSheet({
               min={0}
               max={effectiveDuration || 1}
               step={0.1}
-              value={Math.min(currentTime, effectiveDuration || 1)}
-              onChange={(e) => onSeek(parseFloat(e.target.value))}
+              value={Math.min(displayedTime, effectiveDuration || 1)}
+              onPointerDown={() => {
+                isScrubbingRef.current = true;
+                scrubValueRef.current = null;
+              }}
+              onChange={(e) => {
+                const val = parseFloat(e.target.value);
+                if (isScrubbingRef.current) {
+                  scrubValueRef.current = val;
+                  setScrubState({ trackId: currentTrack.id, time: val });
+                } else {
+                  onSeek(val);
+                }
+              }}
+              onPointerUp={commitScrub}
+              onPointerCancel={commitScrub}
               aria-label="Seek track position"
               className="sonora-range relative z-10 w-full"
             />
           </div>
           <div className="flex items-center justify-between font-mono text-xs tabular-nums text-[#b8b1a6]">
-            <span>{formatTime(currentTime)}</span>
+            <span>{formatTime(displayedTime)}</span>
             <span>{formatTime(effectiveDuration)}</span>
           </div>
         </div>

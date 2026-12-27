@@ -16,7 +16,6 @@ import {
   ListPlus,
   Trash2,
   Download,
-  PlayCircle,
   Plus,
   PanelRight,
   AudioWaveform,
@@ -33,7 +32,7 @@ import {
   formatTime,
 } from '@/lib/constants';
 import { audioEngine } from '@/lib/audio-engine';
-import { createDemoTrack } from '@/lib/demo-track';
+import { fetchOnlineLyrics, getCachedLyrics, saveCachedLyrics } from '@/lib/lyrics';
 import {
   collectDroppedFiles,
   detectFormat,
@@ -110,6 +109,16 @@ function revokeTrackUrls(list: Track[]): void {
 const IMPORT_CONCURRENCY = 6;
 const TRACK_PAGE_SIZE = 80;
 
+const SORT_OPTIONS: Array<{ field: SortField; label: string; shortLabel: string }> = [
+  { field: 'title', label: 'Title', shortLabel: 'Title' },
+  { field: 'artist', label: 'Artist', shortLabel: 'Artist' },
+  { field: 'album', label: 'Album', shortLabel: 'Album' },
+  { field: 'duration', label: 'Duration', shortLabel: 'Time' },
+  { field: 'format', label: 'Format', shortLabel: 'Format' },
+  { field: 'addedAt', label: 'Date Added', shortLabel: 'Added' },
+];
+const VALID_SORT_FIELDS = new Set<string>(SORT_OPTIONS.map((o) => o.field));
+
 export function SonoraApp() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -146,6 +155,7 @@ export function SonoraApp() {
   const [formatFilter, setFormatFilter] = useState<'ALL' | AudioFormat>('ALL');
   const [sortField, setSortField] = useState<SortField>('title');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [rightTab, setRightTab] = useState<RightTab>('lyrics');
   const [showVisualizer, setShowVisualizer] = useState(true);
@@ -167,7 +177,9 @@ export function SonoraApp() {
   const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
   const [sleepRemainingSec, setSleepRemainingSec] = useState(0);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
+  const [fetchingLyrics, setFetchingLyrics] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const lyricsAbortRef = useRef<AbortController | null>(null);
 
   const dragCounterRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
@@ -194,6 +206,7 @@ export function SonoraApp() {
 
   useEffect(() => {
     currentTrackIdRef.current = currentTrackId;
+    lyricsAbortRef.current?.abort();
   }, [currentTrackId]);
 
   const showToast = useCallback((message: string) => {
@@ -233,6 +246,19 @@ export function SonoraApp() {
       if (savedViz === 'bars' || savedViz === 'wave') {
         setVisualizerMode(savedViz);
       }
+      const savedSort = safeReadJson<{ field?: unknown; dir?: unknown } | null>(
+        STORAGE_KEYS.sort,
+        null
+      );
+      if (
+        savedSort &&
+        typeof savedSort.field === 'string' &&
+        VALID_SORT_FIELDS.has(savedSort.field) &&
+        (savedSort.dir === 'asc' || savedSort.dir === 'desc')
+      ) {
+        setSortField(savedSort.field as SortField);
+        setSortDir(savedSort.dir);
+      }
       const savedLast = safeReadJson<{ trackKey?: unknown; time?: unknown } | null>(
         STORAGE_KEYS.lastPlayback,
         null
@@ -258,6 +284,7 @@ export function SonoraApp() {
   useEffect(() => {
     return () => {
       importGenRef.current += 1;
+      lyricsAbortRef.current?.abort();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       revokeTrackUrls(tracksRef.current);
     };
@@ -301,6 +328,19 @@ export function SonoraApp() {
     safeWriteJson(STORAGE_KEYS.visualizerMode, visualizerMode);
   }, [visualizerMode]);
 
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    safeWriteJson(STORAGE_KEYS.sort, { field: sortField, dir: sortDir });
+  }, [sortField, sortDir]);
+
+  // Close sort popover on outside click
+  useEffect(() => {
+    if (!sortMenuOpen) return;
+    const handleClick = () => setSortMenuOpen(false);
+    window.addEventListener('click', handleClick);
+    return () => window.removeEventListener('click', handleClick);
+  }, [sortMenuOpen]);
+
   // Close add-to-playlist popover on outside click
   useEffect(() => {
     if (!playlistMenuTrackId) return;
@@ -322,6 +362,9 @@ export function SonoraApp() {
       hasTrack: Boolean(currentTrack),
       title: currentTrack?.title,
       artist: currentTrack?.artist,
+      album: currentTrack?.album,
+      duration: currentTrack?.duration,
+      coverUrl: currentTrack?.coverUrl,
     }).catch(() => {});
   }, [currentTrack, isPlaying]);
 
@@ -338,7 +381,11 @@ export function SonoraApp() {
     let cleanup: (() => void) | null = null;
     let cancelled = false;
     void onNativePlaybackAction((action) => {
-      if (action === 'pause') {
+      if (action === 'play') {
+        if (audioRef.current?.paused) {
+          void playbackHandlersRef.current.togglePlay();
+        }
+      } else if (action === 'pause') {
         const el = audioRef.current;
         if (el && !el.paused) {
           el.pause();
@@ -705,6 +752,10 @@ export function SonoraApp() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (sortMenuOpen) {
+          setSortMenuOpen(false);
+          return;
+        }
         if (sleepMenuOpen) {
           setSleepMenuOpen(false);
           return;
@@ -770,7 +821,7 @@ export function SonoraApp() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSeek, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, sleepMenuOpen, togglePlay]);
+  }, [handleSeek, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, sleepMenuOpen, sortMenuOpen, togglePlay]);
 
   // Import pipeline (files, folders, drag and drop, .lrc auto-pairing)
 
@@ -829,6 +880,9 @@ export function SonoraApp() {
               ]);
               const baseKey = normalizeBaseKey(file.name);
               const matchedLrc = lrcMap.get(baseKey);
+              const cachedLyr = !matchedLrc ? getCachedLyrics(key) : null;
+              const cachedSynced = cachedLyr?.synced ? parseLrc(cachedLyr.synced) : undefined;
+              const hasCachedSynced = Boolean(cachedSynced && cachedSynced.length > 0);
 
               return {
                 id: `trk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -842,8 +896,15 @@ export function SonoraApp() {
                 fileSize: file.size,
                 url,
                 coverUrl: tags.coverUrl,
-                lyrics: matchedLrc ? parseLrc(matchedLrc.raw) : undefined,
-                lyricsFileName: matchedLrc?.fileName,
+                lyrics: matchedLrc
+                  ? parseLrc(matchedLrc.raw)
+                  : hasCachedSynced
+                    ? cachedSynced
+                    : undefined,
+                plainLyrics: !matchedLrc && !hasCachedSynced ? cachedLyr?.plain : undefined,
+                lyricsFileName:
+                  matchedLrc?.fileName ??
+                  (hasCachedSynced || cachedLyr?.plain ? 'LRCLIB (cached)' : undefined),
                 addedAt: Date.now(),
                 isBlobUrl: true,
                 isCoverBlobUrl: Boolean(tags.coverUrl),
@@ -936,7 +997,7 @@ export function SonoraApp() {
       setTracks((prev) =>
         prev.map((t) =>
           t.id === currentTrackId
-            ? { ...t, lyrics: parsed, lyricsFileName: file.name }
+            ? { ...t, lyrics: parsed, plainLyrics: undefined, lyricsFileName: file.name }
             : t
         )
       );
@@ -971,6 +1032,9 @@ export function SonoraApp() {
 
         const fallback = parseFileNameFallback(item.fileName);
         const matchedLrc = lrcMap.get(normalizeBaseKey(item.fileName));
+        const cachedLyr = !matchedLrc ? getCachedLyrics(key) : null;
+        const cachedSynced = cachedLyr?.synced ? parseLrc(cachedLyr.synced) : undefined;
+        const hasCachedSynced = Boolean(cachedSynced && cachedSynced.length > 0);
         const absUrl = new URL(item.url, window.location.origin).href;
         const absCoverUrl = item.coverUrl
           ? new URL(item.coverUrl, window.location.origin).href
@@ -988,8 +1052,15 @@ export function SonoraApp() {
           fileSize: item.size,
           url: absUrl,
           coverUrl: absCoverUrl,
-          lyrics: matchedLrc ? parseLrc(matchedLrc.raw) : undefined,
-          lyricsFileName: matchedLrc?.fileName,
+          lyrics: matchedLrc
+            ? parseLrc(matchedLrc.raw)
+            : hasCachedSynced
+              ? cachedSynced
+              : undefined,
+          plainLyrics: !matchedLrc && !hasCachedSynced ? cachedLyr?.plain : undefined,
+          lyricsFileName:
+            matchedLrc?.fileName ??
+            (hasCachedSynced || cachedLyr?.plain ? 'LRCLIB (cached)' : undefined),
           addedAt: Date.now(),
           isBlobUrl: false,
           isCoverBlobUrl: false,
@@ -1209,24 +1280,81 @@ export function SonoraApp() {
     }
   }, [ingestNativeFolderResult, showToast]);
 
-  const handleLoadDemoTrack = useCallback(async () => {
-    setPlaybackError(null);
-    const existing = tracksRef.current.find((t) => t.isDemo);
-    if (existing) {
-      await playTrack(existing, true);
-      setRightPanelOpen(true);
-      setRightTab('lyrics');
+  const handleFetchOnlineLyrics = useCallback(async () => {
+    if (!currentTrack) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      showToast('No internet connection');
       return;
     }
-    const demo = createDemoTrack();
-    tracksRef.current = [demo, ...tracksRef.current];
-    setTracks((prev) => (prev.some((t) => t.id === demo.id) ? prev : [demo, ...prev]));
-    setQueueIds((prev) => (prev.includes(demo.id) ? prev : [demo.id, ...prev]));
-    setRightPanelOpen(true);
-    setRightTab('lyrics');
-    showToast('Loaded demo track with synced lyrics');
-    await playTrack(demo, true);
-  }, [playTrack, showToast]);
+
+    lyricsAbortRef.current?.abort();
+    const controller = new AbortController();
+    lyricsAbortRef.current = controller;
+    setFetchingLyrics(true);
+
+    try {
+      const res = await fetchOnlineLyrics(
+        {
+          title: currentTrack.title,
+          artist: currentTrack.artist,
+          album: currentTrack.album,
+          duration: currentTrack.duration,
+        },
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+
+      if (res?.syncedLyrics) {
+        const parsed = parseLrc(res.syncedLyrics);
+        if (parsed.length > 0) {
+          setTracks((prev) =>
+            prev.map((t) =>
+              t.id === currentTrack.id
+                ? {
+                    ...t,
+                    lyrics: parsed,
+                    plainLyrics: undefined,
+                    lyricsFileName: 'LRCLIB (synced)',
+                  }
+                : t
+            )
+          );
+          saveCachedLyrics(currentTrack.key, { synced: res.syncedLyrics });
+          showToast(`Loaded ${parsed.length} synced lines`);
+          return;
+        }
+      }
+
+      if (res?.plainLyrics) {
+        setTracks((prev) =>
+          prev.map((t) =>
+            t.id === currentTrack.id
+              ? {
+                  ...t,
+                  lyrics: undefined,
+                  plainLyrics: res.plainLyrics,
+                  lyricsFileName: 'LRCLIB (plain)',
+                }
+              : t
+          )
+        );
+        saveCachedLyrics(currentTrack.key, { plain: res.plainLyrics });
+        showToast('Loaded online lyrics');
+        return;
+      }
+
+      showToast(`No lyrics found for "${currentTrack.title}"`);
+    } catch {
+      if (!controller.signal.aborted) {
+        showToast('Could not fetch online lyrics');
+      }
+    } finally {
+      if (lyricsAbortRef.current === controller) {
+        lyricsAbortRef.current = null;
+        setFetchingLyrics(false);
+      }
+    }
+  }, [currentTrack, showToast]);
 
   // Drag & drop handlers
   const handleDragEnter = (e: React.DragEvent) => {
@@ -1508,6 +1636,8 @@ export function SonoraApp() {
         let cmp = 0;
         if (sortField === 'duration') {
           cmp = (a.duration || 0) - (b.duration || 0);
+        } else if (sortField === 'addedAt') {
+          cmp = (a.addedAt || 0) - (b.addedAt || 0);
         } else {
           cmp = a[sortField].localeCompare(b[sortField]);
         }
@@ -1523,9 +1653,15 @@ export function SonoraApp() {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortField(field);
-      setSortDir('asc');
+      setSortDir(field === 'addedAt' ? 'desc' : 'asc');
     }
   };
+
+  const activeSortOption = SORT_OPTIONS.find((o) => o.field === sortField) ?? SORT_OPTIONS[0];
+  const ascHint =
+    sortField === 'duration' ? 'Shortest' : sortField === 'addedAt' ? 'Oldest' : 'A-Z';
+  const descHint =
+    sortField === 'duration' ? 'Longest' : sortField === 'addedAt' ? 'Newest' : 'Z-A';
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) return <ArrowUpDown className="h-3 w-3 opacity-40" />;
@@ -1689,7 +1825,7 @@ export function SonoraApp() {
           onDragOver={handleDragOver}
           onDrop={handleDrop}
         >
-          <header className="relative z-10 shrink-0 px-4 sm:px-6 pt-4 pb-3 border-b border-[rgba(243,239,230,0.08)] bg-[#141412]">
+          <header className="relative z-20 shrink-0 px-4 sm:px-6 pt-4 pb-3 border-b border-[rgba(243,239,230,0.08)] bg-[#141412]">
             <div className="flex items-center justify-between gap-2 sm:gap-3">
               <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <button
@@ -1750,15 +1886,133 @@ export function SonoraApp() {
                   <AudioWaveform className="h-4 w-4" aria-hidden="true" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleLoadDemoTrack}
-                  className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-                >
-                  <PlayCircle className="h-3.5 w-3.5" style={{ color: accentCss }} aria-hidden="true" />
-                  <span className="hidden sm:inline">Load Demo Track</span>
-                  <span className="sm:hidden">Demo</span>
-                </button>
+                {activeView !== 'playlists' && activeView !== 'recent' && (
+                  <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={sortMenuOpen}
+                      aria-label="Sort tracks"
+                      onClick={() => setSortMenuOpen((o) => !o)}
+                      className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                    >
+                      {sortDir === 'asc' ? (
+                        <ArrowUp className="h-3.5 w-3.5 text-[#b8b1a6]" aria-hidden="true" />
+                      ) : (
+                        <ArrowDown className="h-3.5 w-3.5 text-[#b8b1a6]" aria-hidden="true" />
+                      )}
+                      <span className="hidden sm:inline">Sort: {activeSortOption.label}</span>
+                      <span className="sm:hidden">{activeSortOption.shortLabel}</span>
+                    </button>
+
+                    {sortMenuOpen && (
+                      <div
+                        role="menu"
+                        aria-label="Sort tracks"
+                        className="absolute right-0 top-full mt-1.5 z-30 w-48 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] shadow-xl py-1"
+                      >
+                        <p className="px-3 py-1 text-[11px] font-medium text-[#9e978c]">Sort by</p>
+                        {SORT_OPTIONS.map((opt) => {
+                          const active = sortField === opt.field;
+                          return (
+                            <button
+                              key={opt.field}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={active}
+                              onClick={() => {
+                                if (sortField !== opt.field) {
+                                  setSortField(opt.field);
+                                  setSortDir(opt.field === 'addedAt' ? 'desc' : 'asc');
+                                }
+                                setSortMenuOpen(false);
+                              }}
+                              className={cn(
+                                'w-full min-h-[40px] sm:min-h-[34px] px-3 flex items-center justify-between text-xs text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#f3efe6]/70',
+                                active
+                                  ? 'bg-[#1c1b18] text-[#f3efe6] font-medium'
+                                  : 'text-[#b8b1a6] hover:bg-[#1c1b18] hover:text-[#f3efe6]'
+                              )}
+                            >
+                              <span>{opt.label}</span>
+                              {active && (
+                                <Check
+                                  className="h-3.5 w-3.5"
+                                  style={{ color: accentCss }}
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </button>
+                          );
+                        })}
+
+                        <div className="my-1 border-t border-[rgba(243,239,230,0.08)]" />
+
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={sortDir === 'asc'}
+                          onClick={() => {
+                            setSortDir('asc');
+                            setSortMenuOpen(false);
+                          }}
+                          className={cn(
+                            'w-full min-h-[40px] sm:min-h-[34px] px-3 flex items-center justify-between text-xs text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#f3efe6]/70',
+                            sortDir === 'asc'
+                              ? 'bg-[#1c1b18] text-[#f3efe6] font-medium'
+                              : 'text-[#b8b1a6] hover:bg-[#1c1b18] hover:text-[#f3efe6]'
+                          )}
+                        >
+                          <span className="flex items-center gap-2">
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Ascending</span>
+                          </span>
+                          <span className="flex items-center gap-1.5 text-[11px] text-[#9e978c]">
+                            <span>{ascHint}</span>
+                            {sortDir === 'asc' && (
+                              <Check
+                                className="h-3.5 w-3.5"
+                                style={{ color: accentCss }}
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={sortDir === 'desc'}
+                          onClick={() => {
+                            setSortDir('desc');
+                            setSortMenuOpen(false);
+                          }}
+                          className={cn(
+                            'w-full min-h-[40px] sm:min-h-[34px] px-3 flex items-center justify-between text-xs text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#f3efe6]/70',
+                            sortDir === 'desc'
+                              ? 'bg-[#1c1b18] text-[#f3efe6] font-medium'
+                              : 'text-[#b8b1a6] hover:bg-[#1c1b18] hover:text-[#f3efe6]'
+                          )}
+                        >
+                          <span className="flex items-center gap-2">
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Descending</span>
+                          </span>
+                          <span className="flex items-center gap-1.5 text-[11px] text-[#9e978c]">
+                            <span>{descHint}</span>
+                            {sortDir === 'desc' && (
+                              <Check
+                                className="h-3.5 w-3.5"
+                                style={{ color: accentCss }}
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -1863,7 +2117,7 @@ export function SonoraApp() {
           {showVisualizer && (
             <div className="relative z-10 shrink-0">
               <Visualizer
-                isPlaying={isPlaying}
+                isPlaying={isPlaying && !nowPlayingOpen}
                 mode={visualizerMode}
                 accent={accent}
                 onModeChange={setVisualizerMode}
@@ -2009,14 +2263,6 @@ export function SonoraApp() {
                       <FileAudio className="h-4 w-4" aria-hidden="true" />
                       <span>Import Files</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={handleLoadDemoTrack}
-                      className="flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.1)] text-[#f3efe6] text-xs font-medium hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-                    >
-                      <PlayCircle className="h-4 w-4" style={{ color: accentCss }} aria-hidden="true" />
-                      <span>Load Demo Track</span>
-                    </button>
                   </div>
                 )}
               </div>
@@ -2040,7 +2286,14 @@ export function SonoraApp() {
                     <span>Artist</span>
                     {renderSortIcon('artist')}
                   </button>
-                  <span className="truncate">Album</span>
+                  <button
+                    type="button"
+                    onClick={() => handleSort('album')}
+                    className="flex items-center gap-1.5 text-left truncate hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
+                  >
+                    <span className="truncate">Album</span>
+                    {renderSortIcon('album')}
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleSort('format')}
@@ -2320,6 +2573,8 @@ export function SonoraApp() {
           accent={accent}
           onSeek={handleSeek}
           onLoadLrcClick={() => lrcInputRef.current?.click()}
+          fetchingLyrics={fetchingLyrics}
+          onFetchOnlineLyrics={() => void handleFetchOnlineLyrics()}
           eq={eq}
           onEqBandChange={handleEqBandChange}
           onEqPreampChange={handleEqPreampChange}

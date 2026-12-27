@@ -66,7 +66,7 @@ public class SonoraFolderPlugin extends Plugin {
     private static final int MAX_COVER_PX = 256;
     private static final int COVER_JPEG_QUALITY = 82;
     private static final long MAX_LRC_BYTES = 512 * 1024;
-    private static final int REQ_POST_NOTIFICATIONS = 4021;
+    public static final int REQ_POST_NOTIFICATIONS = 4021;
 
     private static final Set<String> AUDIO_EXTENSIONS = new HashSet<>(
         Arrays.asList("flac", "mp3", "wav", "m4a", "ogg", "opus", "aac")
@@ -76,6 +76,7 @@ public class SonoraFolderPlugin extends Plugin {
     private static final ConcurrentHashMap<String, File> COVER_MAP = new ConcurrentHashMap<>();
     private static final Set<String> IN_FLIGHT_META = ConcurrentHashMap.newKeySet();
     private static volatile SonoraFolderPlugin activeInstance;
+    private static volatile Intent lastPlaybackIntent;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final ExecutorService metaExecutor = Executors.newSingleThreadExecutor();
@@ -107,6 +108,22 @@ public class SonoraFolderPlugin extends Plugin {
         JSObject data = new JSObject();
         data.put("action", action);
         plugin.notifyListeners("playbackAction", data);
+    }
+
+    public static void repostLastPlaybackState(Context ctx) {
+        Intent saved = lastPlaybackIntent;
+        if (saved == null || ctx == null) return;
+        Context appCtx = ctx.getApplicationContext();
+        Intent svc = new Intent(saved);
+        boolean isPlaying = svc.getBooleanExtra(SonoraPlaybackService.EXTRA_IS_PLAYING, false);
+        try {
+            if (isPlaying) {
+                ContextCompat.startForegroundService(appCtx, svc);
+            } else {
+                appCtx.startService(svc);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private static final class MediaEntry {
@@ -156,44 +173,96 @@ public class SonoraFolderPlugin extends Plugin {
         }
     }
 
-    private static final class BoundedPfdInputStream extends InputStream {
+    private static final class PfdInputStream extends InputStream {
+        private static final int READ_AHEAD_BYTES = 65536;
+
         private final FileInputStream fis;
         private final ParcelFileDescriptor pfd;
-        private long remaining;
+        private final long limit;
+        private final byte[] buf = new byte[READ_AHEAD_BYTES];
+        private int bufPos = 0;
+        private int bufLen = 0;
+        private long pos = 0;
 
-        BoundedPfdInputStream(FileInputStream fis, ParcelFileDescriptor pfd, long remaining) {
+        PfdInputStream(FileInputStream fis, ParcelFileDescriptor pfd, long limit) {
             this.fis = fis;
             this.pfd = pfd;
-            this.remaining = remaining;
+            this.limit = limit;
+        }
+
+        private int refill() throws IOException {
+            long remaining = limit - pos;
+            if (remaining <= 0) return -1;
+            int maxFill = (int) Math.min(READ_AHEAD_BYTES, remaining);
+            int filled = fis.read(buf, 0, maxFill);
+            if (filled <= 0) return -1;
+            bufPos = 0;
+            bufLen = filled;
+            return filled;
         }
 
         @Override
         public int read() throws IOException {
-            if (remaining <= 0) return -1;
-            int b = fis.read();
-            if (b != -1) remaining--;
-            return b;
+            if (pos >= limit) return -1;
+            if (bufPos >= bufLen && refill() <= 0) return -1;
+            pos++;
+            return buf[bufPos++] & 0xff;
         }
 
         @Override
         public int read(byte[] buffer, int off, int len) throws IOException {
+            long remaining = limit - pos;
             if (remaining <= 0) return -1;
             int toRead = (int) Math.min(len, remaining);
-            int n = fis.read(buffer, off, toRead);
-            if (n > 0) remaining -= n;
+            if (bufPos < bufLen) {
+                int n = Math.min(toRead, bufLen - bufPos);
+                System.arraycopy(buf, bufPos, buffer, off, n);
+                bufPos += n;
+                pos += n;
+                return n;
+            }
+            if (toRead >= READ_AHEAD_BYTES) {
+                int n = fis.read(buffer, off, toRead);
+                if (n > 0) pos += n;
+                return n;
+            }
+            if (refill() <= 0) return -1;
+            int n = Math.min(toRead, bufLen);
+            System.arraycopy(buf, 0, buffer, off, n);
+            bufPos = n;
+            pos += n;
             return n;
         }
 
         @Override
         public long skip(long n) throws IOException {
+            long remaining = limit - pos;
             if (remaining <= 0 || n <= 0) return 0;
-            long skipped = fis.skip(Math.min(n, remaining));
-            if (skipped > 0) remaining -= skipped;
-            return skipped;
+            long toSkip = Math.min(n, remaining);
+            int buffered = bufLen - bufPos;
+            if (toSkip <= buffered) {
+                bufPos += (int) toSkip;
+                pos += toSkip;
+                return toSkip;
+            }
+            bufPos = 0;
+            bufLen = 0;
+            long target = pos + toSkip;
+            try {
+                fis.getChannel().position(target);
+                pos = target;
+                return toSkip;
+            } catch (IOException ignored) {
+                long skipped = fis.skip(toSkip - buffered);
+                long total = buffered + Math.max(0L, skipped);
+                pos += total;
+                return total;
+            }
         }
 
         @Override
         public int available() throws IOException {
+            long remaining = limit - pos;
             if (remaining <= 0) return 0;
             return (int) Math.min(remaining, Integer.MAX_VALUE);
         }
@@ -388,9 +457,15 @@ public class SonoraFolderPlugin extends Plugin {
         boolean hasTrack = Boolean.TRUE.equals(call.getBoolean("hasTrack", isPlaying));
         String title = call.getString("title", "Sonora");
         String artist = call.getString("artist", "Playing local audio");
+        String album = call.getString("album", "");
+        Double durationSec = call.getDouble("duration", 0.0);
+        long durationMs = (durationSec != null && durationSec > 0) ? Math.round(durationSec * 1000.0) : 0L;
+        String coverUrl = call.getString("coverUrl", null);
+        String coverPath = resolveCoverPath(coverUrl);
 
         Context ctx = getContext().getApplicationContext();
         if (!hasTrack) {
+            lastPlaybackIntent = null;
             try {
                 ctx.stopService(new Intent(ctx, SonoraPlaybackService.class));
             } catch (Exception ignored) {
@@ -398,6 +473,18 @@ public class SonoraFolderPlugin extends Plugin {
             call.resolve();
             return;
         }
+
+        Intent svc = new Intent(ctx, SonoraPlaybackService.class);
+        svc.setAction(SonoraPlaybackService.ACTION_UPDATE);
+        svc.putExtra(SonoraPlaybackService.EXTRA_TITLE, title);
+        svc.putExtra(SonoraPlaybackService.EXTRA_ARTIST, artist);
+        svc.putExtra(SonoraPlaybackService.EXTRA_ALBUM, album != null ? album : "");
+        svc.putExtra(SonoraPlaybackService.EXTRA_DURATION_MS, durationMs);
+        if (coverPath != null) {
+            svc.putExtra(SonoraPlaybackService.EXTRA_COVER_PATH, coverPath);
+        }
+        svc.putExtra(SonoraPlaybackService.EXTRA_IS_PLAYING, isPlaying);
+        lastPlaybackIntent = new Intent(svc);
 
         if (isPlaying) {
             if (
@@ -418,28 +505,29 @@ public class SonoraFolderPlugin extends Plugin {
             }
 
             try {
-                Intent svc = new Intent(ctx, SonoraPlaybackService.class);
-                svc.setAction(SonoraPlaybackService.ACTION_UPDATE);
-                svc.putExtra(SonoraPlaybackService.EXTRA_TITLE, title);
-                svc.putExtra(SonoraPlaybackService.EXTRA_ARTIST, artist);
-                svc.putExtra(SonoraPlaybackService.EXTRA_IS_PLAYING, true);
                 ContextCompat.startForegroundService(ctx, svc);
             } catch (Exception ignored) {
                 // Background start restrictions on certain OEM skins should never crash playback.
             }
         } else {
             try {
-                Intent svc = new Intent(ctx, SonoraPlaybackService.class);
-                svc.setAction(SonoraPlaybackService.ACTION_UPDATE);
-                svc.putExtra(SonoraPlaybackService.EXTRA_TITLE, title);
-                svc.putExtra(SonoraPlaybackService.EXTRA_ARTIST, artist);
-                svc.putExtra(SonoraPlaybackService.EXTRA_IS_PLAYING, false);
                 ctx.startService(svc);
             } catch (Exception ignored) {
             }
         }
 
         call.resolve();
+    }
+
+    private static String resolveCoverPath(String coverUrl) {
+        if (coverUrl == null) return null;
+        int idx = coverUrl.indexOf(COVER_PREFIX);
+        if (idx < 0) return null;
+        String coverId = coverUrl.substring(idx + COVER_PREFIX.length());
+        int qIdx = coverId.indexOf('?');
+        if (qIdx >= 0) coverId = coverId.substring(0, qIdx);
+        File file = COVER_MAP.get(coverId);
+        return (file != null && file.exists()) ? file.getAbsolutePath() : null;
     }
 
     private void saveTreeUri(Context ctx, String uriString) {
@@ -946,8 +1034,15 @@ public class SonoraFolderPlugin extends Plugin {
             long statSize = pfd.getStatSize();
             long totalSize = statSize > 0 ? statSize : entry.size;
             Map<String, String> reqHeaders = request.getRequestHeaders();
-            String rangeHeader = reqHeaders.get("Range");
-            if (rangeHeader == null) rangeHeader = reqHeaders.get("range");
+            String rangeHeader = null;
+            if (reqHeaders != null) {
+                for (Map.Entry<String, String> h : reqHeaders.entrySet()) {
+                    if ("Range".equalsIgnoreCase(h.getKey())) {
+                        rangeHeader = h.getValue();
+                        break;
+                    }
+                }
+            }
 
             Map<String, String> respHeaders = new HashMap<>();
             respHeaders.put("Accept-Ranges", "bytes");
@@ -984,7 +1079,7 @@ public class SonoraFolderPlugin extends Plugin {
                 }
 
                 long length = end - start + 1;
-                fis.getChannel().position(start);
+                // Android WebView's AndroidStreamReaderURLLoader calls skip(start) itself; keep fis at byte 0.
                 respHeaders.put("Content-Range", "bytes " + start + "-" + end + "/" + totalSize);
                 respHeaders.put("Content-Length", String.valueOf(length));
 
@@ -994,7 +1089,7 @@ public class SonoraFolderPlugin extends Plugin {
                     206,
                     "Partial Content",
                     respHeaders,
-                    new BoundedPfdInputStream(fis, pfd, length)
+                    new PfdInputStream(fis, pfd, end + 1)
                 );
             }
 
@@ -1006,7 +1101,7 @@ public class SonoraFolderPlugin extends Plugin {
                     200,
                     "OK",
                     respHeaders,
-                    new BoundedPfdInputStream(fis, pfd, totalSize)
+                    new PfdInputStream(fis, pfd, totalSize)
                 );
             }
 
@@ -1016,7 +1111,7 @@ public class SonoraFolderPlugin extends Plugin {
                 200,
                 "OK",
                 respHeaders,
-                new BoundedPfdInputStream(fis, pfd, Long.MAX_VALUE)
+                new PfdInputStream(fis, pfd, Long.MAX_VALUE)
             );
         } catch (Exception e) {
             closeQuietly(fis, pfd);

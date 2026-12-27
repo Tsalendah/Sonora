@@ -28,7 +28,12 @@ export class SonoraAudioEngine {
         void this.ctx.close().catch(() => {});
         this.ctx = null;
       }
-      const ctx = new AudioCtx();
+      let ctx: AudioContext;
+      try {
+        ctx = new AudioCtx({ latencyHint: 'playback' });
+      } catch {
+        ctx = new AudioCtx();
+      }
       const source = ctx.createMediaElementSource(audioEl);
       const preampNode = ctx.createGain();
       const analyser = ctx.createAnalyser();

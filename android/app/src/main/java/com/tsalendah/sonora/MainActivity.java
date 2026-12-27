@@ -1,5 +1,6 @@
 package com.tsalendah.sonora;
 
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -27,6 +28,19 @@ public class MainActivity extends BridgeActivity {
                     return super.shouldInterceptRequest(view, request);
                 }
             });
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (
+            requestCode == SonoraFolderPlugin.REQ_POST_NOTIFICATIONS &&
+            grantResults != null &&
+            grantResults.length > 0 &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        ) {
+            SonoraFolderPlugin.repostLastPlaybackState(this);
         }
     }
 }

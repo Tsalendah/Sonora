@@ -48,6 +48,7 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
     ro.observe(canvas);
 
     const draw = () => {
+      if (document.hidden) return;
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
       ctx.clearRect(0, 0, width, height);
@@ -179,9 +180,18 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
       }
     };
 
+    const onVisibilityChange = () => {
+      window.cancelAnimationFrame(rafId);
+      if (!document.hidden) {
+        rafId = window.requestAnimationFrame(draw);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
     rafId = window.requestAnimationFrame(draw);
 
     return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.cancelAnimationFrame(rafId);
       ro.disconnect();
     };

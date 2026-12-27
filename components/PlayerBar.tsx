@@ -1,6 +1,6 @@
 'use client';
 
-import type { RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import {
   Play,
   Pause,
@@ -83,10 +83,27 @@ export function PlayerBar({
   sleepMenuOpen,
 }: PlayerBarProps) {
   const rawTime = useAudioTime(audioRef, Boolean(currentTrack));
+  const [scrubState, setScrubState] = useState<{ trackId: string; time: number } | null>(null);
+  const isScrubbingRef = useRef(false);
+  const scrubValueRef = useRef<number | null>(null);
+
   const currentTime = currentTrack ? rawTime : 0;
+  const displayedTime =
+    currentTrack && scrubState && scrubState.trackId === currentTrack.id
+      ? scrubState.time
+      : currentTime;
   const effectiveDuration = duration > 0 ? duration : currentTrack?.duration ?? 0;
   const progressPct =
-    effectiveDuration > 0 ? Math.min(100, Math.max(0, (currentTime / effectiveDuration) * 100)) : 0;
+    effectiveDuration > 0 ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100)) : 0;
+
+  const commitScrub = () => {
+    if (!isScrubbingRef.current) return;
+    isScrubbingRef.current = false;
+    const target = scrubValueRef.current;
+    scrubValueRef.current = null;
+    setScrubState(null);
+    if (target !== null) onSeek(target);
+  };
   const effectiveVolume = muted ? 0 : volume;
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
 
@@ -105,8 +122,23 @@ export function PlayerBar({
           min={0}
           max={effectiveDuration || 1}
           step={0.1}
-          value={Math.min(currentTime, effectiveDuration || 1)}
-          onChange={(e) => onSeek(parseFloat(e.target.value))}
+          value={Math.min(displayedTime, effectiveDuration || 1)}
+          onPointerDown={() => {
+            isScrubbingRef.current = true;
+            scrubValueRef.current = null;
+          }}
+          onChange={(e) => {
+            if (!currentTrack) return;
+            const val = parseFloat(e.target.value);
+            if (isScrubbingRef.current) {
+              scrubValueRef.current = val;
+              setScrubState({ trackId: currentTrack.id, time: val });
+            } else {
+              onSeek(val);
+            }
+          }}
+          onPointerUp={commitScrub}
+          onPointerCancel={commitScrub}
           disabled={!currentTrack}
           aria-label="Seek track position"
           className="absolute -inset-y-5 inset-x-0 w-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
@@ -129,7 +161,7 @@ export function PlayerBar({
               </p>
               <p className="text-xs text-[#b8b1a6] truncate mt-0.5 flex items-center gap-1.5">
                 <span className="truncate">
-                  {currentTrack ? currentTrack.artist : 'Import local audio or load demo'}
+                  {currentTrack ? currentTrack.artist : 'Import local audio'}
                 </span>
                 {currentTrack && (
                   <>
@@ -245,7 +277,7 @@ export function PlayerBar({
 
           <div className="hidden sm:flex items-center gap-2.5 w-full max-w-[520px]">
             <span className="font-mono text-[11px] tabular-nums text-[#b8b1a6] w-9 text-right shrink-0">
-              {formatTime(currentTime)}
+              {formatTime(displayedTime)}
             </span>
             <div className="relative flex-1 flex items-center h-4">
               <div className="absolute inset-x-0 h-1 rounded-full bg-[#262521]" />
@@ -258,8 +290,23 @@ export function PlayerBar({
                 min={0}
                 max={effectiveDuration || 1}
                 step={0.1}
-                value={Math.min(currentTime, effectiveDuration || 1)}
-                onChange={(e) => onSeek(parseFloat(e.target.value))}
+                value={Math.min(displayedTime, effectiveDuration || 1)}
+                onPointerDown={() => {
+                  isScrubbingRef.current = true;
+                  scrubValueRef.current = null;
+                }}
+                onChange={(e) => {
+                  if (!currentTrack) return;
+                  const val = parseFloat(e.target.value);
+                  if (isScrubbingRef.current) {
+                    scrubValueRef.current = val;
+                    setScrubState({ trackId: currentTrack.id, time: val });
+                  } else {
+                    onSeek(val);
+                  }
+                }}
+                onPointerUp={commitScrub}
+                onPointerCancel={commitScrub}
                 disabled={!currentTrack}
                 aria-label="Seek track position"
                 className="sonora-range relative z-10 w-full"

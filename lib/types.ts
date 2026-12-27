@@ -18,9 +18,9 @@ export interface Track {
   url: string;
   coverUrl?: string;
   lyrics?: LyricLine[];
+  plainLyrics?: string;
   lyricsFileName?: string;
   addedAt: number;
-  isDemo?: boolean;
   /** Track whether url / coverUrl are blob URLs that need URL.revokeObjectURL */
   isBlobUrl?: boolean;
   isCoverBlobUrl?: boolean;
@@ -44,7 +44,7 @@ export interface EqState {
 
 export type NavView = 'all' | 'favorites' | 'recent' | 'playlists' | `playlist:${string}`;
 export type RightTab = 'lyrics' | 'equalizer' | 'queue';
-export type SortField = 'title' | 'artist' | 'duration' | 'format';
+export type SortField = 'title' | 'artist' | 'album' | 'duration' | 'format' | 'addedAt';
 export type SortDir = 'asc' | 'desc';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type VisualizerMode = 'bars' | 'wave';

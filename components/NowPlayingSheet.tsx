@@ -106,6 +106,16 @@ export function NowPlayingSheet({
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
   const VolumeIcon = effectiveVolume === 0 ? VolumeX : effectiveVolume < 0.5 ? Volume1 : Volume2;
 
+  const techLine = [
+    currentTrack.format,
+    currentTrack.bitrate && currentTrack.bitrate > 0 ? `${currentTrack.bitrate} kbps` : null,
+    currentTrack.sampleRate && currentTrack.sampleRate > 0
+      ? `${(currentTrack.sampleRate / 1000).toFixed(currentTrack.sampleRate % 1000 === 0 ? 0 : 1)} kHz`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col bg-[#0e0e0d] text-[#f3efe6] overflow-y-auto"
@@ -126,7 +136,6 @@ export function NowPlayingSheet({
 
         <div className="text-center min-w-0">
           <p className="text-xs font-medium text-[#f3efe6] leading-tight">{t.nowPlaying}</p>
-          <p className="font-mono text-[10px] text-[#9e978c] mt-0.5">{currentTrack.format}</p>
         </div>
 
         <div className="flex items-center gap-1">
@@ -168,6 +177,7 @@ export function NowPlayingSheet({
             </h2>
             <p className="text-sm text-[#b8b1a6] truncate mt-0.5">{currentTrack.artist}</p>
             <p className="text-xs text-[#9e978c] truncate mt-0.5">{currentTrack.album}</p>
+            <p className="font-mono text-[11px] text-[#9e978c] truncate mt-1">{techLine}</p>
           </div>
           <button
             type="button"

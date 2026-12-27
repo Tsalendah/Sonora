@@ -1097,6 +1097,13 @@ export function SonoraApp() {
               const cachedSynced = cachedLyr?.synced ? parseLrc(cachedLyr.synced) : undefined;
               const hasCachedSynced = Boolean(cachedSynced && cachedSynced.length > 0);
 
+              const format = detectFormat(file.name);
+              const bitrate =
+                tags.bitrate ??
+                (format === 'FLAC' && dur > 0
+                  ? Math.round((file.size * 8) / (dur * 1000))
+                  : undefined);
+
               return {
                 id: `trk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
                 key,
@@ -1104,9 +1111,11 @@ export function SonoraApp() {
                 title: tags.title || fallback.title,
                 artist: tags.artist || fallback.artist,
                 album: tags.album || 'Local Library',
-                format: detectFormat(file.name),
+                format,
                 duration: dur,
                 fileSize: file.size,
+                ...(bitrate && bitrate > 0 ? { bitrate } : {}),
+                ...(tags.sampleRate && tags.sampleRate > 0 ? { sampleRate: tags.sampleRate } : {}),
                 url,
                 coverUrl: tags.coverUrl,
                 lyrics: matchedLrc
@@ -1263,6 +1272,8 @@ export function SonoraApp() {
           format: detectFormat(item.fileName),
           duration: item.duration ?? 0,
           fileSize: item.size,
+          ...(item.bitrate && item.bitrate > 0 ? { bitrate: item.bitrate } : {}),
+          ...(item.sampleRate && item.sampleRate > 0 ? { sampleRate: item.sampleRate } : {}),
           url: absUrl,
           coverUrl: absCoverUrl,
           lyrics: matchedLrc
@@ -1399,6 +1410,8 @@ export function SonoraApp() {
           const nextArtist = u.artist || t.artist;
           const nextAlbum = u.album || t.album;
           const nextDuration = u.duration && u.duration > 0 ? u.duration : t.duration;
+          const nextBitrate = u.bitrate && u.bitrate > 0 ? u.bitrate : t.bitrate;
+          const nextSampleRate = u.sampleRate && u.sampleRate > 0 ? u.sampleRate : t.sampleRate;
           const nextCoverUrl = u.coverUrl
             ? new URL(u.coverUrl, window.location.origin).href
             : t.coverUrl;
@@ -1407,6 +1420,8 @@ export function SonoraApp() {
             nextArtist === t.artist &&
             nextAlbum === t.album &&
             nextDuration === t.duration &&
+            nextBitrate === t.bitrate &&
+            nextSampleRate === t.sampleRate &&
             nextCoverUrl === t.coverUrl
           ) {
             return t;
@@ -1418,6 +1433,8 @@ export function SonoraApp() {
             artist: nextArtist,
             album: nextAlbum,
             duration: nextDuration,
+            ...(nextBitrate !== undefined ? { bitrate: nextBitrate } : {}),
+            ...(nextSampleRate !== undefined ? { sampleRate: nextSampleRate } : {}),
             coverUrl: nextCoverUrl,
           };
         });
@@ -1707,15 +1724,22 @@ export function SonoraApp() {
   // Equalizer handlers
 
   const handleEqBandChange = (index: number, db: number) => {
-    const nextBands = [...eq.bands];
-    nextBands[index] = clamp(db, -12, 12);
-    setCustomEq({ bands: nextBands, preamp: eq.preamp });
-    setEq((prev) => ({
-      ...prev,
-      preset: 'custom',
-      bands: nextBands,
-      bypass: false,
-    }));
+    const val = clamp(db, -12, 12);
+    setEq((prev) => {
+      const nextBands = [...prev.bands];
+      nextBands[index] = val;
+      return {
+        ...prev,
+        preset: 'custom',
+        bands: nextBands,
+        bypass: false,
+      };
+    });
+    setCustomEq((prev) => {
+      const nextBands = [...prev.bands];
+      nextBands[index] = val;
+      return { ...prev, bands: nextBands };
+    });
   };
 
   const handleEqPreampChange = (db: number) => {

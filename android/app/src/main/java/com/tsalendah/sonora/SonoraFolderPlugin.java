@@ -2,7 +2,6 @@ package com.tsalendah.sonora;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.DownloadManager;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -42,7 +41,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
@@ -803,21 +804,18 @@ public class SonoraFolderPlugin extends Plugin {
     public void downloadAndInstallUpdate(PluginCall call) {
         String url = call.getString("url", "");
         String fileName = call.getString("fileName", "");
-        if (url == null || !url.startsWith("https://")) {
-            call.reject("Invalid URL");
+        if (!isTrustedUpdateUrl(url)) {
+            call.reject("Invalid update URL");
             return;
         }
-        if (fileName == null || fileName.isEmpty() || !fileName.toLowerCase(Locale.ROOT).endsWith(".apk")) {
-            fileName = "sonora-update.apk";
-        }
+        final String safeFileName = sanitizeApkFileName(fileName);
 
         final Context ctx = getContext().getApplicationContext();
-        final String apkFileName = fileName;
+        final String apkFileName = safeFileName;
         try {
-            File targetDir = ctx.getExternalFilesDir(null);
-            if (targetDir == null) {
-                targetDir = ctx.getFilesDir();
-            }
+            File targetDir = new File(
+                ctx.getExternalFilesDir(null) != null ? ctx.getExternalFilesDir(null) : ctx.getFilesDir(),
+                "updates");
             if (!targetDir.exists()) {
                 //noinspection ResultOfMethodCallIgnored
                 targetDir.mkdirs();
@@ -873,8 +871,27 @@ public class SonoraFolderPlugin extends Plugin {
                     done.put("size", destFile.length());
                     notifyListeners("updateDownloadComplete", done);
 
-                    // Hand off to the Android package installer. This requires the
-                    // user to have granted "Install unknown apps" for Sonora once.
+                    // Hand off to the Android package installer. On Android 8+ the
+                    // user must have granted "Install unknown apps" for Sonora once.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        && !ctx.getPackageManager().canRequestPackageInstalls()) {
+                        JSObject needPerm = new JSObject();
+                        needPerm.put("path", destFile.getAbsolutePath());
+                        needPerm.put("fileName", apkFileName);
+                        needPerm.put("size", destFile.length());
+                        needPerm.put("installPrompted", false);
+                        needPerm.put("needsInstallPermission", true);
+                        notifyListeners("updateDownloadComplete", needPerm);
+                        Intent settings = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+                        settings.setData(Uri.parse("package:" + ctx.getPackageName()));
+                        settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        try {
+                            getContext().startActivity(settings);
+                        } catch (Throwable ignored) {
+                        }
+                        call.resolve(needPerm);
+                        return;
+                    }
                     Uri apkUri;
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                         apkUri = androidx.core.content.FileProvider.getUriForFile(
@@ -883,13 +900,10 @@ public class SonoraFolderPlugin extends Plugin {
                         apkUri = Uri.fromFile(destFile);
                     }
 
-                    Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE);
-                    install.setData(apkUri);
+                    Intent install = new Intent(Intent.ACTION_VIEW);
+                    install.setDataAndType(apkUri, "application/vnd.android.package-archive");
                     install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     install.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                        install.putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true);
-                    }
                     try {
                         getContext().startActivity(install);
                         done.put("installPrompted", true);
@@ -909,6 +923,31 @@ public class SonoraFolderPlugin extends Plugin {
         } catch (Throwable t) {
             call.reject("Could not start update download: " + t.getMessage());
         }
+    }
+
+    private static boolean isTrustedUpdateUrl(String url) {
+        if (url == null || !url.startsWith("https://")) return false;
+        try {
+            String host = new URI(url).getHost();
+            if (host == null) return false;
+            host = host.toLowerCase(Locale.ROOT);
+            return host.equals("github.com")
+                || host.equals("objects.githubusercontent.com")
+                || host.equals("release-assets.githubusercontent.com")
+                || host.endsWith(".githubusercontent.com");
+        } catch (URISyntaxException ignored) {
+            return false;
+        }
+    }
+
+    private static String sanitizeApkFileName(String fileName) {
+        if (fileName == null || fileName.isEmpty()) return "sonora-update.apk";
+        // Strip any directory components and keep only safe characters.
+        String base = new File(fileName).getName();
+        base = base.replaceAll("[^a-zA-Z0-9._-]", "_");
+        if (!base.toLowerCase(Locale.ROOT).endsWith(".apk")) base = base + ".apk";
+        if (base.equals(".apk") || base.isEmpty()) return "sonora-update.apk";
+        return base;
     }
 
     private static String extractVersion(String apkName, String releaseName, String tagName) {
@@ -1215,6 +1254,8 @@ public class SonoraFolderPlugin extends Plugin {
                     updateObj.has("artist") ||
                     updateObj.has("album") ||
                     updateObj.has("duration") ||
+                    updateObj.has("bitrate") ||
+                    updateObj.has("sampleRate") ||
                     updateObj.has("coverUrl");
                 if (hasMeta) {
                     updateObj.put("fileName", pm.fileName);
@@ -1257,12 +1298,16 @@ public class SonoraFolderPlugin extends Plugin {
         String artist = cached.optString("artist", "");
         String album = cached.optString("album", "");
         double duration = cached.optDouble("duration", 0.0);
+        int bitrate = cached.optInt("bitrate", 0);
+        int sampleRate = cached.optInt("sampleRate", 0);
         String coverId = cached.optString("coverId", "");
 
         if (!title.isEmpty()) item.put("title", title);
         if (!artist.isEmpty()) item.put("artist", artist);
         if (!album.isEmpty()) item.put("album", album);
         if (duration > 0) item.put("duration", duration);
+        if (bitrate > 0) item.put("bitrate", bitrate);
+        if (sampleRate > 0) item.put("sampleRate", sampleRate);
 
         if (!coverId.isEmpty()) {
             File coverFile = new File(coverDir, coverId + ".jpg");
@@ -1291,6 +1336,8 @@ public class SonoraFolderPlugin extends Plugin {
             String artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
             String album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
             String durationStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            String bitrateStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
+            String sampleRateStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE);
 
             if (title != null && !title.trim().isEmpty()) {
                 String val = title.trim();
@@ -1313,6 +1360,26 @@ public class SonoraFolderPlugin extends Plugin {
                     if (durSec > 0) {
                         item.put("duration", durSec);
                         cacheEntry.put("duration", durSec);
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            if (bitrateStr != null) {
+                try {
+                    int kbps = (int) Math.round(Long.parseLong(bitrateStr.trim()) / 1000.0);
+                    if (kbps > 0) {
+                        item.put("bitrate", kbps);
+                        cacheEntry.put("bitrate", kbps);
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            if (sampleRateStr != null) {
+                try {
+                    int hz = Integer.parseInt(sampleRateStr.trim());
+                    if (hz > 0) {
+                        item.put("sampleRate", hz);
+                        cacheEntry.put("sampleRate", hz);
                     }
                 } catch (NumberFormatException ignored) {
                 }

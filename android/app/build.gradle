@@ -35,12 +35,17 @@ android {
             }
         }
     }
+    def isCi = System.getenv("CI") == "true"
+    def hasReleaseKeystore = System.getenv("SONORA_KEYSTORE_PATH") != null && !System.getenv("SONORA_KEYSTORE_PATH").isEmpty()
+    if (isCi && !hasReleaseKeystore) {
+        throw new GradleException("SONORA_KEYSTORE_PATH is not set: refusing to build a release APK that would silently use an incompatible debug key and break user upgrades.")
+    }
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig System.getenv("SONORA_KEYSTORE_PATH") ? signingConfigs.release : signingConfigs.debug
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
         }
     }
 }

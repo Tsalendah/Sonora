@@ -15,6 +15,8 @@ export interface Track {
   format: AudioFormat;
   duration: number; // seconds
   fileSize: number; // bytes
+  bitrate?: number; // kbps
+  sampleRate?: number; // Hz
   url: string;
   coverUrl?: string;
   lyrics?: LyricLine[];

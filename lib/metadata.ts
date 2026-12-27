@@ -60,6 +60,89 @@ interface ParsedTags {
   artist?: string;
   album?: string;
   coverUrl?: string;
+  bitrate?: number;
+  sampleRate?: number;
+}
+
+const MPEG1_BITRATES: Record<number, readonly number[]> = {
+  3: [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0], // Layer I
+  2: [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0], // Layer II
+  1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0], // Layer III
+};
+
+const MPEG2_BITRATES: Record<number, readonly number[]> = {
+  3: [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0], // Layer I
+  2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0], // Layer II
+  1: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0], // Layer III
+};
+
+const MPEG_SAMPLE_RATES: Record<number, readonly number[]> = {
+  3: [44100, 48000, 32000], // MPEG1
+  2: [22050, 24000, 16000], // MPEG2
+  0: [11025, 12000, 8000], // MPEG2.5
+};
+
+function parseMpegFrameHeader(bytes: Uint8Array, offset: number): {
+  versionBits: number;
+  layerBits: number;
+  bitrate: number;
+  sampleRate: number;
+  frameLength: number;
+} | null {
+  if (offset + 4 > bytes.length) return null;
+  if (bytes[offset] !== 0xff || (bytes[offset + 1] & 0xe0) !== 0xe0) return null;
+
+  const versionBits = (bytes[offset + 1] >> 3) & 0x03;
+  const layerBits = (bytes[offset + 1] >> 1) & 0x03;
+  if (versionBits === 1 || layerBits === 0) return null;
+
+  const bitrateIdx = (bytes[offset + 2] >> 4) & 0x0f;
+  const srIdx = (bytes[offset + 2] >> 2) & 0x03;
+  const padding = (bytes[offset + 2] >> 1) & 0x01;
+  if (bitrateIdx === 0 || bitrateIdx === 15 || srIdx === 3) return null;
+
+  const bitrateTable = versionBits === 3 ? MPEG1_BITRATES[layerBits] : MPEG2_BITRATES[layerBits];
+  const sampleRateTable = MPEG_SAMPLE_RATES[versionBits];
+  const bitrate = bitrateTable?.[bitrateIdx] ?? 0;
+  const sampleRate = sampleRateTable?.[srIdx] ?? 0;
+  if (bitrate <= 0 || sampleRate <= 0) return null;
+
+  let frameLength = 0;
+  if (layerBits === 3) {
+    frameLength = Math.floor(((12 * bitrate * 1000) / sampleRate + padding) * 4);
+  } else if (layerBits === 1 && versionBits !== 3) {
+    frameLength = Math.floor((72 * bitrate * 1000) / sampleRate + padding);
+  } else {
+    frameLength = Math.floor((144 * bitrate * 1000) / sampleRate + padding);
+  }
+  if (frameLength < 4) return null;
+
+  return { versionBits, layerBits, bitrate, sampleRate, frameLength };
+}
+
+function findMpegAudioInfo(
+  bytes: Uint8Array,
+  startOffset: number
+): { bitrate: number; sampleRate: number } | null {
+  const limit = Math.min(bytes.length - 4, startOffset + 65536);
+  for (let i = startOffset; i <= limit; i++) {
+    const first = parseMpegFrameHeader(bytes, i);
+    if (!first) continue;
+    const nextOffset = i + first.frameLength;
+    if (nextOffset + 4 <= bytes.length) {
+      const second = parseMpegFrameHeader(bytes, nextOffset);
+      if (
+        !second ||
+        second.versionBits !== first.versionBits ||
+        second.layerBits !== first.layerBits ||
+        second.sampleRate !== first.sampleRate
+      ) {
+        continue;
+      }
+    }
+    return { bitrate: first.bitrate, sampleRate: first.sampleRate };
+  }
+  return null;
 }
 
 function readSynchsafeInt(view: DataView, offset: number): number {
@@ -177,6 +260,15 @@ export function parseId3v2(buffer: ArrayBuffer): ParsedTags {
     }
   }
 
+  const tagEndOffset = 10 + tagSize + ((flags & 0x10) !== 0 ? 10 : 0);
+  if (tagEndOffset < bytes.length) {
+    const mpeg = findMpegAudioInfo(bytes, tagEndOffset);
+    if (mpeg) {
+      tags.bitrate = mpeg.bitrate;
+      tags.sampleRate = mpeg.sampleRate;
+    }
+  }
+
   return tags;
 }
 
@@ -233,7 +325,18 @@ export function parseFlac(buffer: ArrayBuffer): ParsedTags {
 
     if (offset + blockLength > buffer.byteLength) break;
 
-    if (blockType === 4) {
+    if (blockType === 0 && blockLength >= 34) {
+      const sampleRate =
+        (bytes[offset + 10] << 12) |
+        (bytes[offset + 11] << 4) |
+        (bytes[offset + 12] >> 4);
+      const totalSamples =
+        (bytes[offset + 13] & 0x0f) * 0x100000000 + view.getUint32(offset + 14, false);
+      if (sampleRate > 0) {
+        tags.sampleRate = sampleRate;
+      }
+      void totalSamples;
+    } else if (blockType === 4) {
       // VORBIS_COMMENT (little-endian lengths)
       const decoder = new TextDecoder('utf-8');
       let p = offset;

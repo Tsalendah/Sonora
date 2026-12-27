@@ -8,6 +8,8 @@ export interface NativeTrackItem {
   artist?: string;
   album?: string;
   duration?: number;
+  bitrate?: number;
+  sampleRate?: number;
   coverUrl?: string;
 }
 
@@ -23,6 +25,8 @@ export interface NativeMetadataUpdate {
   artist?: string;
   album?: string;
   duration?: number;
+  bitrate?: number;
+  sampleRate?: number;
   coverUrl?: string;
 }
 

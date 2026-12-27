@@ -51,11 +51,14 @@ import {
 import {
   clearNativeFolders,
   isNativeAndroid,
+  onNativeFolderImported,
+  onNativeMetadataBatch,
   onNativePlaybackAction,
   pickNativeFolder,
   restoreNativeFolders,
   setNativePlaybackState,
   type NativeFolderResult,
+  type NativeMetadataUpdate,
 } from '@/lib/native-folder';
 import type {
   AudioFormat,
@@ -113,6 +116,7 @@ export function SonoraApp() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const lrcInputRef = useRef<HTMLInputElement | null>(null);
   const tracksRef = useRef<Track[]>([]);
+  const currentTrackIdRef = useRef<string | null>(null);
 
   // Core library & playback state
   const [tracks, setTracks] = useState<Track[]>([]);
@@ -187,6 +191,10 @@ export function SonoraApp() {
   useEffect(() => {
     tracksRef.current = tracks;
   }, [tracks]);
+
+  useEffect(() => {
+    currentTrackIdRef.current = currentTrackId;
+  }, [currentTrackId]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -942,6 +950,11 @@ export function SonoraApp() {
     (result: NativeFolderResult, silentIfEmpty = false) => {
       if (result.cancelled) return;
 
+      if (result.error && result.tracks.length === 0 && !silentIfEmpty) {
+        showToast(`Could not read selected folder: ${result.error}`);
+        return;
+      }
+
       const lrcMap = new Map<string, { raw: string; fileName: string }>();
       for (const lf of result.lyrics) {
         if (lf.name && lf.text) {
@@ -1077,6 +1090,95 @@ export function SonoraApp() {
       });
     return () => {
       cancelled = true;
+    };
+  }, [ingestNativeFolderResult]);
+
+  // Apply background metadata updates progressively without interrupting playback
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let cleanup: (() => void) | null = null;
+    let cancelled = false;
+    void onNativeMetadataBatch((updates) => {
+      const updateMap = new Map<string, NativeMetadataUpdate>();
+      for (const u of updates) {
+        if (!u.fileName) continue;
+        updateMap.set(makeTrackKey(u.fileName, u.size), u);
+      }
+      if (updateMap.size === 0) return;
+
+      setTracks((prev) => {
+        let changed = false;
+        const next = prev.map((t) => {
+          const u = updateMap.get(t.key);
+          if (!u) return t;
+          const nextTitle = u.title || t.title;
+          const nextArtist = u.artist || t.artist;
+          const nextAlbum = u.album || t.album;
+          const nextDuration = u.duration && u.duration > 0 ? u.duration : t.duration;
+          const nextCoverUrl = u.coverUrl
+            ? new URL(u.coverUrl, window.location.origin).href
+            : t.coverUrl;
+          if (
+            nextTitle === t.title &&
+            nextArtist === t.artist &&
+            nextAlbum === t.album &&
+            nextDuration === t.duration &&
+            nextCoverUrl === t.coverUrl
+          ) {
+            return t;
+          }
+          changed = true;
+          return {
+            ...t,
+            title: nextTitle,
+            artist: nextArtist,
+            album: nextAlbum,
+            duration: nextDuration,
+            coverUrl: nextCoverUrl,
+          };
+        });
+        return changed ? next : prev;
+      });
+
+      const activeId = currentTrackIdRef.current;
+      if (activeId) {
+        const activeTrack = tracksRef.current.find((t) => t.id === activeId);
+        const activeUpdate = activeTrack ? updateMap.get(activeTrack.key) : undefined;
+        const elDur = audioRef.current?.duration;
+        if (
+          activeTrack &&
+          !activeTrack.duration &&
+          activeUpdate?.duration &&
+          activeUpdate.duration > 0 &&
+          (!Number.isFinite(elDur) || (elDur ?? 0) <= 0)
+        ) {
+          setDuration(activeUpdate.duration);
+        }
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else cleanup = fn;
+    });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
+  }, []);
+
+  // Fallback receiver if Android recreated the Activity while the folder picker was open
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let cleanup: (() => void) | null = null;
+    let cancelled = false;
+    void onNativeFolderImported((result) => {
+      ingestNativeFolderResult(result, false);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else cleanup = fn;
+    });
+    return () => {
+      cancelled = true;
+      cleanup?.();
     };
   }, [ingestNativeFolderResult]);
 
@@ -1619,7 +1721,7 @@ export function SonoraApp() {
                     {importing && (
                       <>
                         <span aria-hidden="true" className="text-[#9e978c]">·</span>
-                        <span className="text-[#f3efe6]">Reading metadata...</span>
+                        <span className="text-[#f3efe6]">Scanning...</span>
                       </>
                     )}
                   </p>

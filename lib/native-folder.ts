@@ -16,10 +16,21 @@ export interface NativeLyricItem {
   text: string;
 }
 
+export interface NativeMetadataUpdate {
+  fileName: string;
+  size: number;
+  title?: string;
+  artist?: string;
+  album?: string;
+  duration?: number;
+  coverUrl?: string;
+}
+
 export interface NativeFolderResult {
   cancelled: boolean;
   tracks: NativeTrackItem[];
   lyrics: NativeLyricItem[];
+  error?: string;
 }
 
 export type NativePlaybackAction = 'pause' | 'toggle' | 'next' | 'prev';
@@ -37,6 +48,14 @@ interface SonoraFolderPlugin {
   addListener(
     eventName: 'playbackAction',
     listenerFunc: (data: { action: NativePlaybackAction }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'metadataBatch',
+    listenerFunc: (data: { updates: NativeMetadataUpdate[] }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'folderImported',
+    listenerFunc: (data: NativeFolderResult) => void
   ): Promise<PluginListenerHandle>;
 }
 
@@ -72,6 +91,32 @@ export async function onNativePlaybackAction(
 ): Promise<() => void> {
   const handle = await SonoraFolder.addListener('playbackAction', (data) => {
     if (data?.action) handler(data.action);
+  });
+  return () => {
+    void handle.remove();
+  };
+}
+
+export async function onNativeMetadataBatch(
+  handler: (updates: NativeMetadataUpdate[]) => void
+): Promise<() => void> {
+  const handle = await SonoraFolder.addListener('metadataBatch', (data) => {
+    if (Array.isArray(data?.updates) && data.updates.length > 0) {
+      handler(data.updates);
+    }
+  });
+  return () => {
+    void handle.remove();
+  };
+}
+
+export async function onNativeFolderImported(
+  handler: (result: NativeFolderResult) => void
+): Promise<() => void> {
+  const handle = await SonoraFolder.addListener('folderImported', (data) => {
+    if (data && Array.isArray(data.tracks) && Array.isArray(data.lyrics)) {
+      handler(data);
+    }
   });
   return () => {
     void handle.remove();

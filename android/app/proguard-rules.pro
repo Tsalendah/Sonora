@@ -20,5 +20,6 @@
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
 
+-keepattributes RuntimeVisibleAnnotations
 -keep class com.tsalendah.sonora.** { *; }
 -keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }

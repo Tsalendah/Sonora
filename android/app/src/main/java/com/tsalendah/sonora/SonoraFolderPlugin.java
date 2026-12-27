@@ -47,6 +47,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONObject;
 
 @CapacitorPlugin(name = "SonoraFolder")
@@ -60,6 +62,7 @@ public class SonoraFolderPlugin extends Plugin {
     private static final String COVER_DIR_NAME = "sonora_covers";
     private static final String META_CACHE_FILE = "sonora_meta_cache.json";
     private static final int MAX_SCAN_DEPTH = 8;
+    private static final int META_BATCH_SIZE = 8;
     private static final int MAX_COVER_PX = 256;
     private static final int COVER_JPEG_QUALITY = 82;
     private static final long MAX_LRC_BYTES = 512 * 1024;
@@ -71,9 +74,13 @@ public class SonoraFolderPlugin extends Plugin {
 
     private static final ConcurrentHashMap<String, MediaEntry> MEDIA_MAP = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, File> COVER_MAP = new ConcurrentHashMap<>();
+    private static final Set<String> IN_FLIGHT_META = ConcurrentHashMap.newKeySet();
     private static volatile SonoraFolderPlugin activeInstance;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService metaExecutor = Executors.newSingleThreadExecutor();
+    private final Object cacheLock = new Object();
+    private final AtomicLong clearGeneration = new AtomicLong(0);
     private boolean askedNotificationPermission = false;
 
     @Override
@@ -87,7 +94,10 @@ public class SonoraFolderPlugin extends Plugin {
         if (activeInstance == this) {
             activeInstance = null;
         }
+        clearGeneration.incrementAndGet();
+        IN_FLIGHT_META.clear();
         executor.shutdownNow();
+        metaExecutor.shutdownNow();
         super.handleOnDestroy();
     }
 
@@ -119,6 +129,30 @@ public class SonoraFolderPlugin extends Plugin {
         CacheState(File file, JSONObject root) {
             this.file = file;
             this.root = root;
+        }
+    }
+
+    private static final class PendingMeta {
+        final String id;
+        final String fileName;
+        final long size;
+        final Uri docUri;
+
+        PendingMeta(String id, String fileName, long size, Uri docUri) {
+            this.id = id;
+            this.fileName = fileName;
+            this.size = size;
+            this.docUri = docUri;
+        }
+    }
+
+    private static final class ScanOutcome {
+        final JSObject payload;
+        final List<PendingMeta> pending;
+
+        ScanOutcome(JSObject payload, List<PendingMeta> pending) {
+            this.payload = payload;
+            this.pending = pending;
         }
     }
 
@@ -194,23 +228,26 @@ public class SonoraFolderPlugin extends Plugin {
 
     @ActivityCallback
     private void handleFolderPicked(PluginCall call, ActivityResult result) {
-        if (call == null) return;
-        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
-            JSObject res = new JSObject();
-            res.put("cancelled", true);
-            res.put("tracks", new JSArray());
-            res.put("lyrics", new JSArray());
-            call.resolve(res);
+        if (result == null || result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+            if (call != null) {
+                JSObject res = new JSObject();
+                res.put("cancelled", true);
+                res.put("tracks", new JSArray());
+                res.put("lyrics", new JSArray());
+                call.resolve(res);
+            }
             return;
         }
 
         Uri treeUri = result.getData().getData();
         if (treeUri == null) {
-            JSObject res = new JSObject();
-            res.put("cancelled", true);
-            res.put("tracks", new JSArray());
-            res.put("lyrics", new JSArray());
-            call.resolve(res);
+            if (call != null) {
+                JSObject res = new JSObject();
+                res.put("cancelled", true);
+                res.put("tracks", new JSArray());
+                res.put("lyrics", new JSArray());
+                call.resolve(res);
+            }
             return;
         }
 
@@ -226,12 +263,22 @@ public class SonoraFolderPlugin extends Plugin {
 
         saveTreeUri(ctx, treeUri.toString());
 
+        long myClearGen = clearGeneration.get();
         executor.execute(() -> {
             try {
-                JSObject payload = scanTreeUris(ctx, Arrays.asList(treeUri));
-                call.resolve(payload);
-            } catch (Exception e) {
-                call.reject("Failed to scan selected folder: " + e.getMessage(), e);
+                ScanOutcome outcome = scanTreeUrisFast(ctx, Arrays.asList(treeUri));
+                if (call != null) {
+                    call.resolve(outcome.payload);
+                } else {
+                    notifyListeners("folderImported", outcome.payload);
+                }
+                if (!outcome.pending.isEmpty()) {
+                    enqueueMetadataEnrichment(ctx, outcome.pending, myClearGen);
+                }
+            } catch (Throwable t) {
+                if (call != null) {
+                    call.reject("Failed to scan selected folder: " + t.getMessage());
+                }
             }
         });
     }
@@ -279,12 +326,16 @@ public class SonoraFolderPlugin extends Plugin {
             return;
         }
 
+        long myClearGen = clearGeneration.get();
         executor.execute(() -> {
             try {
-                JSObject payload = scanTreeUris(ctx, validUris);
-                call.resolve(payload);
-            } catch (Exception e) {
-                call.reject("Failed to restore saved folders: " + e.getMessage(), e);
+                ScanOutcome outcome = scanTreeUrisFast(ctx, validUris);
+                call.resolve(outcome.payload);
+                if (!outcome.pending.isEmpty()) {
+                    enqueueMetadataEnrichment(ctx, outcome.pending, myClearGen);
+                }
+            } catch (Throwable t) {
+                call.reject("Failed to restore saved folders: " + t.getMessage());
             }
         });
     }
@@ -292,6 +343,8 @@ public class SonoraFolderPlugin extends Plugin {
     @PluginMethod
     public void clearSavedFolders(PluginCall call) {
         Context ctx = getContext().getApplicationContext();
+        clearGeneration.incrementAndGet();
+        IN_FLIGHT_META.clear();
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(PREF_TREE_URIS)
@@ -299,21 +352,29 @@ public class SonoraFolderPlugin extends Plugin {
         MEDIA_MAP.clear();
         COVER_MAP.clear();
 
-        File coverDir = new File(ctx.getCacheDir(), COVER_DIR_NAME);
-        if (coverDir.exists() && coverDir.isDirectory()) {
-            File[] files = coverDir.listFiles();
-            if (files != null) {
-                for (File f : files) {
-                    //noinspection ResultOfMethodCallIgnored
-                    f.delete();
+        synchronized (cacheLock) {
+            File coverDir = new File(ctx.getCacheDir(), COVER_DIR_NAME);
+            if (coverDir.exists() && coverDir.isDirectory()) {
+                File[] files = coverDir.listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.delete();
+                    }
                 }
             }
-        }
 
-        File cacheFile = new File(ctx.getCacheDir(), META_CACHE_FILE);
-        if (cacheFile.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            cacheFile.delete();
+            File cacheFile = new File(ctx.getCacheDir(), META_CACHE_FILE);
+            if (cacheFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                cacheFile.delete();
+            }
+
+            File tempCacheFile = new File(ctx.getCacheDir(), META_CACHE_FILE + ".tmp");
+            if (tempCacheFile.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                tempCacheFile.delete();
+            }
         }
 
         JSObject res = new JSObject();
@@ -408,13 +469,26 @@ public class SonoraFolderPlugin extends Plugin {
 
     private void saveMetaCache(CacheState cache) {
         if (!cache.dirty) return;
-        try (FileOutputStream fos = new FileOutputStream(cache.file)) {
-            fos.write(cache.root.toString().getBytes(StandardCharsets.UTF_8));
-        } catch (Exception ignored) {
+        File tempFile = new File(cache.file.getParentFile(), cache.file.getName() + ".tmp");
+        byte[] data = cache.root.toString().getBytes(StandardCharsets.UTF_8);
+        try (FileOutputStream fos = new FileOutputStream(tempFile)) {
+            fos.write(data);
+            fos.flush();
+            if (!tempFile.renameTo(cache.file)) {
+                try (FileOutputStream direct = new FileOutputStream(cache.file)) {
+                    direct.write(data);
+                }
+                //noinspection ResultOfMethodCallIgnored
+                tempFile.delete();
+            }
+            cache.dirty = false;
+        } catch (Throwable ignored) {
+            //noinspection ResultOfMethodCallIgnored
+            tempFile.delete();
         }
     }
 
-    private JSObject scanTreeUris(Context ctx, List<Uri> treeUris) {
+    private ScanOutcome scanTreeUrisFast(Context ctx, List<Uri> treeUris) {
         ContentResolver resolver = ctx.getContentResolver();
         File coverDir = new File(ctx.getCacheDir(), COVER_DIR_NAME);
         if (!coverDir.exists()) {
@@ -422,31 +496,53 @@ public class SonoraFolderPlugin extends Plugin {
             coverDir.mkdirs();
         }
 
-        CacheState cache = loadMetaCache(ctx);
+        CacheState cache;
+        synchronized (cacheLock) {
+            cache = loadMetaCache(ctx);
+        }
+
         JSArray tracks = new JSArray();
         JSArray lyrics = new JSArray();
+        List<PendingMeta> pending = new ArrayList<>();
         Set<String> seenIds = new HashSet<>();
+        String[] rootError = new String[1];
 
         for (Uri treeUri : treeUris) {
             String rootDocId;
             try {
                 rootDocId = DocumentsContract.getTreeDocumentId(treeUri);
-            } catch (Exception e) {
+            } catch (Throwable t) {
+                if (rootError[0] == null) {
+                    rootError[0] = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+                }
                 continue;
             }
-            scanDirectory(resolver, coverDir, cache, treeUri, rootDocId, 0, tracks, lyrics, seenIds);
+            scanDirectoryFast(
+                resolver,
+                coverDir,
+                cache,
+                treeUri,
+                rootDocId,
+                0,
+                tracks,
+                lyrics,
+                pending,
+                seenIds,
+                rootError
+            );
         }
-
-        saveMetaCache(cache);
 
         JSObject payload = new JSObject();
         payload.put("cancelled", false);
         payload.put("tracks", tracks);
         payload.put("lyrics", lyrics);
-        return payload;
+        if (tracks.length() == 0 && rootError[0] != null) {
+            payload.put("error", rootError[0]);
+        }
+        return new ScanOutcome(payload, pending);
     }
 
-    private void scanDirectory(
+    private void scanDirectoryFast(
         ContentResolver resolver,
         File coverDir,
         CacheState cache,
@@ -455,7 +551,9 @@ public class SonoraFolderPlugin extends Plugin {
         int depth,
         JSArray tracks,
         JSArray lyrics,
-        Set<String> seenIds
+        List<PendingMeta> pending,
+        Set<String> seenIds,
+        String[] rootError
     ) {
         if (depth > MAX_SCAN_DEPTH) return;
 
@@ -468,7 +566,12 @@ public class SonoraFolderPlugin extends Plugin {
         };
 
         try (Cursor cursor = resolver.query(childrenUri, projection, null, null, null)) {
-            if (cursor == null) return;
+            if (cursor == null) {
+                if (depth == 0 && rootError[0] == null) {
+                    rootError[0] = "Folder provider returned no cursor";
+                }
+                return;
+            }
             int idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
             int nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
             int mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
@@ -483,7 +586,19 @@ public class SonoraFolderPlugin extends Plugin {
 
                 if (docId == null || name == null) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    scanDirectory(resolver, coverDir, cache, treeUri, docId, depth + 1, tracks, lyrics, seenIds);
+                    scanDirectoryFast(
+                        resolver,
+                        coverDir,
+                        cache,
+                        treeUri,
+                        docId,
+                        depth + 1,
+                        tracks,
+                        lyrics,
+                        pending,
+                        seenIds,
+                        rootError
+                    );
                     continue;
                 }
 
@@ -519,19 +634,117 @@ public class SonoraFolderPlugin extends Plugin {
                 JSONObject cached = cache.root.optJSONObject(id);
                 if (cached != null) {
                     applyCachedMetadata(coverDir, cached, item);
-                } else {
-                    JSONObject savedMeta = extractAndAttachMetadata(resolver, coverDir, docUri, item);
-                    try {
-                        cache.root.put(id, savedMeta);
-                        cache.dirty = true;
-                    } catch (Exception ignored) {
-                    }
+                } else if (IN_FLIGHT_META.add(id)) {
+                    pending.add(new PendingMeta(id, name, size, docUri));
                 }
                 tracks.put(item);
             }
-        } catch (Exception ignored) {
-            // Skip unreadable subdirectories without aborting the whole folder import.
+        } catch (Throwable t) {
+            if (depth == 0 && rootError[0] == null) {
+                rootError[0] = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            }
         }
+    }
+
+    private void enqueueMetadataEnrichment(Context ctx, List<PendingMeta> pending, long myClearGen) {
+        try {
+            metaExecutor.execute(() -> runMetadataEnrichment(ctx, pending, myClearGen));
+        } catch (RejectedExecutionException ignored) {
+            for (PendingMeta pm : pending) {
+                IN_FLIGHT_META.remove(pm.id);
+            }
+        }
+    }
+
+    private void runMetadataEnrichment(Context ctx, List<PendingMeta> pending, long myClearGen) {
+        if (clearGeneration.get() != myClearGen) {
+            for (PendingMeta pm : pending) {
+                IN_FLIGHT_META.remove(pm.id);
+            }
+            return;
+        }
+
+        ContentResolver resolver = ctx.getContentResolver();
+        File coverDir = new File(ctx.getCacheDir(), COVER_DIR_NAME);
+        if (!coverDir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            coverDir.mkdirs();
+        }
+
+        CacheState cache;
+        synchronized (cacheLock) {
+            cache = loadMetaCache(ctx);
+        }
+
+        JSArray batchUpdates = new JSArray();
+        for (int i = 0; i < pending.size(); i++) {
+            PendingMeta pm = pending.get(i);
+            if (clearGeneration.get() != myClearGen || Thread.currentThread().isInterrupted()) {
+                for (int j = i; j < pending.size(); j++) {
+                    IN_FLIGHT_META.remove(pending.get(j).id);
+                }
+                return;
+            }
+
+            try {
+                JSObject updateObj = new JSObject();
+                JSONObject savedMeta = extractAndAttachMetadata(resolver, coverDir, pm.docUri, updateObj);
+
+                if (clearGeneration.get() != myClearGen) {
+                    return;
+                }
+
+                synchronized (cacheLock) {
+                    if (clearGeneration.get() != myClearGen) {
+                        return;
+                    }
+                    try {
+                        cache.root.put(pm.id, savedMeta);
+                        cache.dirty = true;
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                boolean hasMeta =
+                    updateObj.has("title") ||
+                    updateObj.has("artist") ||
+                    updateObj.has("album") ||
+                    updateObj.has("duration") ||
+                    updateObj.has("coverUrl");
+                if (hasMeta) {
+                    updateObj.put("fileName", pm.fileName);
+                    updateObj.put("size", pm.size);
+                    batchUpdates.put(updateObj);
+                }
+            } catch (Throwable ignored) {
+                // Keep enriching remaining tracks even if one file fails or runs low on memory.
+            } finally {
+                IN_FLIGHT_META.remove(pm.id);
+            }
+
+            if (batchUpdates.length() >= META_BATCH_SIZE) {
+                synchronized (cacheLock) {
+                    if (clearGeneration.get() != myClearGen) return;
+                    saveMetaCache(cache);
+                }
+                emitMetadataBatch(batchUpdates);
+                batchUpdates = new JSArray();
+            }
+        }
+
+        synchronized (cacheLock) {
+            if (clearGeneration.get() != myClearGen) return;
+            saveMetaCache(cache);
+        }
+        if (batchUpdates.length() > 0) {
+            emitMetadataBatch(batchUpdates);
+        }
+    }
+
+    private void emitMetadataBatch(JSArray batchUpdates) {
+        JSObject evt = new JSObject();
+        evt.put("updates", batchUpdates);
+        notifyListeners("metadataBatch", evt);
     }
 
     private void applyCachedMetadata(File coverDir, JSONObject cached, JSObject item) {
@@ -613,12 +826,12 @@ public class SonoraFolderPlugin extends Plugin {
                     cacheEntry.put("coverId", coverId);
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             // Fall back cleanly to filename parsing on the JS side.
         } finally {
             try {
                 mmr.release();
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
             }
             if (pfd != null) {
                 try {
@@ -668,10 +881,10 @@ public class SonoraFolderPlugin extends Plugin {
             try (FileOutputStream fos = new FileOutputStream(destFile)) {
                 toSave.compress(Bitmap.CompressFormat.JPEG, COVER_JPEG_QUALITY, fos);
             }
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
             try (FileOutputStream fos = new FileOutputStream(destFile)) {
                 fos.write(rawBytes);
-            } catch (IOException ignoredInner) {
+            } catch (Throwable ignoredInner) {
             }
         } finally {
             if (scaled != null && scaled != decoded && !scaled.isRecycled()) {

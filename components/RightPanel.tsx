@@ -95,7 +95,6 @@ export function RightPanel({
     }
   }, [activeLyricIndex, tab, open]);
 
-  // SVG EQ curve points
   const eqCurvePath = useMemo(() => {
     const w = 300;
     const h = 64;
@@ -126,25 +125,30 @@ export function RightPanel({
   if (!open) return null;
 
   const panelBody = (
-    <div className="flex h-full flex-col bg-zinc-950/92 backdrop-blur-xl border-l border-white/[0.06]">
-      {/* Tab header */}
-      <div className="flex items-center justify-between gap-2 px-3 py-3 border-b border-white/[0.06]">
-        <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-900/90 border border-white/[0.06] flex-1 min-w-0">
+    <div className="flex h-full flex-col bg-[#141412] border-l border-[rgba(243,239,230,0.08)]">
+      <div className="flex items-center justify-between gap-2 px-3 py-3 border-b border-[rgba(243,239,230,0.08)]">
+        <div
+          role="tablist"
+          aria-label="Side panel sections"
+          className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] flex-1 min-w-0"
+        >
           {tabs.map(({ id, label, icon: Icon }) => {
             const active = tab === id;
             return (
               <button
                 key={id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => onTabChange(id)}
                 className={cn(
-                  'flex-1 flex items-center justify-center gap-1.5 h-8 px-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400',
+                  'flex-1 flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[34px] px-2 rounded-sm text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
                   active
-                    ? 'bg-zinc-800 text-zinc-50 shadow-sm'
-                    : 'text-zinc-400 hover:text-zinc-200'
+                    ? 'bg-[#22211d] text-[#f3efe6]'
+                    : 'text-[#b8b1a6] hover:text-[#f3efe6]'
                 )}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{label}</span>
               </button>
             );
@@ -154,38 +158,38 @@ export function RightPanel({
           type="button"
           onClick={onClose}
           aria-label="Collapse right panel"
-          className="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors shrink-0"
+          className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:p-2 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Tab content */}
-      <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto" role="tabpanel" aria-label={tab}>
         {tab === 'lyrics' && (
           <div className="flex flex-col h-full">
-            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/[0.05]">
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[rgba(243,239,230,0.06)]">
               <div className="min-w-0">
-                <p className="text-xs font-medium text-zinc-200 truncate">
+                <p className="text-xs font-medium text-[#f3efe6] truncate">
                   {currentTrack ? currentTrack.title : 'No Track Selected'}
                 </p>
-                <p className="text-[11px] text-zinc-500 truncate">
-                  {currentTrack?.lyricsFileName ?? (currentTrack ? currentTrack.artist : 'Load .lrc synced lyrics')}
+                <p className="text-[11px] text-[#9e978c] truncate">
+                  {currentTrack?.lyricsFileName ??
+                    (currentTrack ? currentTrack.artist : 'Load .lrc synced lyrics')}
                 </p>
               </div>
               <button
                 type="button"
                 disabled={!currentTrack}
                 onClick={onLoadLrcClick}
-                className="flex items-center gap-1.5 h-8 px-3 rounded-lg bg-zinc-900 border border-white/[0.08] text-xs font-medium text-zinc-200 hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
               >
-                <Upload className="h-3.5 w-3.5" />
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Load .LRC</span>
               </button>
             </div>
 
             {currentTrack?.lyrics && currentTrack.lyrics.length > 0 ? (
-              <div className="flex-1 overflow-y-auto px-4 py-12 space-y-2">
+              <div className="flex-1 overflow-y-auto px-4 py-10 space-y-1.5">
                 {currentTrack.lyrics.map((line, i) => {
                   const active = i === activeLyricIndex;
                   const past = activeLyricIndex >= 0 && i < activeLyricIndex;
@@ -196,22 +200,16 @@ export function RightPanel({
                       type="button"
                       onClick={() => onSeek(line.time)}
                       className={cn(
-                        'w-full text-left px-2.5 py-2 rounded-lg transition-all duration-200 flex items-baseline gap-3 group hover:bg-white/[0.04]',
+                        'w-full text-left px-2.5 py-2 rounded-md border-l-2 transition-colors flex items-baseline gap-3 group hover:bg-[#1c1b18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
                         active
-                          ? 'text-zinc-50 scale-[1.01] origin-left'
+                          ? 'text-[#f3efe6] bg-[#1d1c19]'
                           : past
-                            ? 'text-zinc-500 hover:text-zinc-300'
-                            : 'text-zinc-400 hover:text-zinc-200'
+                            ? 'border-transparent text-[#9e978c] hover:text-[#f3efe6]'
+                            : 'border-transparent text-[#b8b1a6] hover:text-[#f3efe6]'
                       )}
-                      style={
-                        active
-                          ? {
-                              backgroundColor: `rgba(${accent.r}, ${accent.g}, ${accent.b}, 0.12)`,
-                            }
-                          : undefined
-                      }
+                      style={active ? { borderLeftColor: accentCss } : undefined}
                     >
-                      <span className="font-mono text-[10px] tabular-nums text-zinc-600 group-hover:text-zinc-400 shrink-0 w-9">
+                      <span className="font-mono text-[10px] tabular-nums text-[#9e978c] shrink-0 w-9">
                         {formatTime(line.time)}
                       </span>
                       <span
@@ -228,10 +226,10 @@ export function RightPanel({
               </div>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
-                <FileText className="h-8 w-8 text-zinc-700 mb-3" strokeWidth={1.5} />
-                <p className="text-sm font-medium text-zinc-300 mb-1">No synced lyrics</p>
-                <p className="text-xs text-zinc-500 max-w-[220px] leading-relaxed">
-                  Import a folder containing matching .lrc files or click Load .LRC above to attach lyrics manually.
+                <FileText className="h-8 w-8 text-[#9e978c] mb-3" strokeWidth={1.5} aria-hidden="true" />
+                <p className="text-sm font-medium text-[#f3efe6] mb-1">No synced lyrics</p>
+                <p className="text-xs text-[#9e978c] max-w-[230px] leading-relaxed">
+                  Import a folder with matching .lrc files or use Load .LRC above to attach lyrics manually.
                 </p>
               </div>
             )}
@@ -240,31 +238,31 @@ export function RightPanel({
 
         {tab === 'equalizer' && (
           <div className="p-4 space-y-5">
-            {/* Presets & power row */}
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-zinc-300">10-Band Parametric EQ</span>
+                <span className="text-xs font-medium text-[#f3efe6]">10-Band EQ</span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={onEqReset}
                     title="Reset to Flat"
-                    className="flex items-center gap-1 h-7 px-2.5 rounded-md bg-zinc-900 border border-white/[0.06] text-[11px] text-zinc-300 hover:bg-zinc-800 transition-colors"
+                    className="flex items-center gap-1 min-h-[36px] sm:min-h-[28px] px-2.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-[11px] text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                   >
-                    <RotateCcw className="h-3 w-3" />
+                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
                     <span>Reset</span>
                   </button>
                   <button
                     type="button"
+                    aria-pressed={!eq.bypass}
                     onClick={onEqBypassToggle}
                     className={cn(
-                      'flex items-center gap-1 h-7 px-2.5 rounded-md border text-[11px] font-medium transition-colors',
+                      'flex items-center gap-1 min-h-[36px] sm:min-h-[28px] px-2.5 rounded-md border text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
                       eq.bypass
-                        ? 'bg-zinc-900 border-white/[0.06] text-zinc-500 hover:text-zinc-300'
-                        : 'bg-white/[0.08] border-white/[0.12] text-zinc-100'
+                        ? 'bg-[#0e0e0d] border-[rgba(243,239,230,0.08)] text-[#9e978c] hover:text-[#f3efe6]'
+                        : 'bg-[#22211d] border-[rgba(243,239,230,0.18)] text-[#f3efe6]'
                     )}
                   >
-                    <Power className="h-3 w-3" />
+                    <Power className="h-3 w-3" aria-hidden="true" />
                     <span>{eq.bypass ? 'Bypassed' : 'Active'}</span>
                   </button>
                 </div>
@@ -277,12 +275,13 @@ export function RightPanel({
                     <button
                       key={preset.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onEqPresetChange(preset.id)}
                       className={cn(
-                        'px-2.5 py-1.5 rounded-md text-xs transition-colors whitespace-nowrap shrink-0 border',
+                        'min-h-[36px] sm:min-h-0 px-2.5 py-1.5 rounded-md text-xs transition-colors whitespace-nowrap shrink-0 border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
                         active
-                          ? 'text-zinc-950 bg-zinc-100 border-zinc-100 font-medium'
-                          : 'bg-zinc-900/80 border-white/[0.06] text-zinc-400 hover:text-zinc-100 hover:border-white/[0.14]'
+                          ? 'text-[#0e0e0d] bg-[#f3efe6] border-[#f3efe6] font-medium'
+                          : 'bg-[#1a1916] border-[rgba(243,239,230,0.08)] text-[#b8b1a6] hover:text-[#f3efe6] hover:border-[rgba(243,239,230,0.2)]'
                       )}
                     >
                       {preset.label}
@@ -292,99 +291,108 @@ export function RightPanel({
               </div>
             </div>
 
-            {/* Frequency response curve */}
-            <div className="rounded-lg bg-zinc-900/60 border border-white/[0.06] px-2 py-2.5">
+            <div className="rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] px-2 py-2.5">
               <svg viewBox="0 0 300 64" className="w-full h-14 overflow-visible" aria-hidden="true">
-                <line x1="10" y1="32" x2="290" y2="32" stroke="rgba(255,255,255,0.08)" strokeDasharray="3 3" />
+                <line x1="10" y1="32" x2="290" y2="32" stroke="rgba(243,239,230,0.14)" strokeDasharray="3 3" />
                 <path
                   d={eqCurvePath}
                   fill="none"
-                  stroke={eq.bypass ? 'rgba(113,113,122,0.7)' : accentCss}
+                  stroke={eq.bypass ? 'rgba(158,151,140,0.6)' : accentCss}
                   strokeWidth="2"
                   strokeLinecap="round"
                 />
               </svg>
             </div>
 
-            {/* Preamp slider */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-zinc-400">Preamp</span>
-                <span className="font-mono tabular-nums text-zinc-200">{formatDb(eq.preamp)} dB</span>
+                <label htmlFor="eq-preamp" className="text-[#b8b1a6]">
+                  Preamp
+                </label>
+                <span className="font-mono tabular-nums text-[#f3efe6]">{formatDb(eq.preamp)} dB</span>
               </div>
-              <div className="relative flex items-center h-5">
-                <div className="absolute inset-x-0 h-1 rounded-full bg-zinc-800" />
+              <div className="relative flex items-center h-6">
+                <div className="absolute inset-x-0 h-1 rounded-full bg-[#262521]" />
                 <div
                   className="absolute h-1 rounded-full"
                   style={{
-                    backgroundColor: eq.bypass ? '#52525b' : accentCss,
+                    backgroundColor: eq.bypass ? '#756f66' : accentCss,
                     left: eq.preamp >= 0 ? '50%' : `${((eq.preamp + 12) / 24) * 100}%`,
                     width: `${(Math.abs(eq.preamp) / 24) * 100}%`,
                   }}
                 />
                 <input
+                  id="eq-preamp"
                   type="range"
                   min={-12}
                   max={12}
                   step={0.5}
                   value={eq.preamp}
                   onChange={(e) => onEqPreampChange(parseFloat(e.target.value))}
-                  aria-label="Preamp gain in decibels"
                   className="sonora-range relative z-10 w-full"
                 />
               </div>
             </div>
 
-            {/* 10 vertical sliders */}
-            <div className={cn('space-y-2', eq.bypass && 'opacity-50')}>
-              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-zinc-500">
+            <div className={cn('space-y-2', eq.bypass && 'opacity-55')}>
+              <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[#9e978c]">
                 <span>+12 dB</span>
                 <span>0 dB</span>
                 <span>-12 dB</span>
               </div>
-              <div className="grid grid-cols-10 gap-1 pt-1">
-                {eq.bands.map((val, idx) => {
-                  const pct = ((val + 12) / 24) * 100;
-                  return (
-                    <div key={EQ_LABELS[idx]} className="flex flex-col items-center gap-2">
-                      <span className="font-mono text-[9px] tabular-nums text-zinc-400 h-3 leading-3">
-                        {val === 0
-                          ? '0'
-                          : `${val > 0 ? '+' : ''}${Number.isInteger(val) ? val : val.toFixed(1)}`}
-                      </span>
-                      <div className="relative h-36 w-6 flex items-center justify-center">
-                        <div className="w-1 h-full rounded-full bg-zinc-800 relative overflow-hidden">
+              <div className="relative rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.06)] px-1 py-3">
+                {/* Engraved console reference lines at +6 dB, 0 dB, and -6 dB */}
+                <div className="pointer-events-none absolute inset-x-2 top-[48px] bottom-[34px] flex flex-col justify-between" aria-hidden="true">
+                  <div className="h-px bg-[rgba(243,239,230,0.06)] translate-y-[36px]" />
+                  <div className="h-px bg-[rgba(243,239,230,0.14)]" />
+                  <div className="h-px bg-[rgba(243,239,230,0.06)] -translate-y-[36px]" />
+                </div>
+                <div className="relative z-10 grid grid-cols-10 gap-1">
+                  {eq.bands.map((val, idx) => {
+                    const pct = ((val + 12) / 24) * 100;
+                    const readout =
+                      val === 0
+                        ? '0'
+                        : `${val > 0 ? '+' : ''}${Number.isInteger(val) ? val : val.toFixed(1)}`;
+                    return (
+                      <div key={EQ_LABELS[idx]} className="flex flex-col items-center gap-2">
+                        <span className="font-mono text-[9px] tabular-nums text-[#b8b1a6] h-3 leading-3">
+                          {readout}
+                        </span>
+                        <div className="relative h-36 w-6 flex items-center justify-center">
+                          <div className="w-1 h-full rounded-full bg-[#262521] relative overflow-hidden">
+                            <div
+                              className="absolute inset-x-0 rounded-full transition-all duration-75"
+                              style={{
+                                backgroundColor: eq.bypass ? '#756f66' : accentCss,
+                                bottom: val >= 0 ? '50%' : `${pct}%`,
+                                height: `${(Math.abs(val) / 24) * 100}%`,
+                              }}
+                            />
+                          </div>
+                          <input
+                            type="range"
+                            min={-12}
+                            max={12}
+                            step={0.5}
+                            value={val}
+                            onChange={(e) => onEqBandChange(idx, parseFloat(e.target.value))}
+                            aria-label={`${EQ_LABELS[idx]} Hz band`}
+                            className="peer absolute z-10 opacity-0 cursor-pointer w-36 h-6 -rotate-90"
+                          />
                           <div
-                            className="absolute inset-x-0 rounded-full transition-all duration-75"
-                            style={{
-                              backgroundColor: eq.bypass ? '#52525b' : accentCss,
-                              bottom: val >= 0 ? '50%' : `${pct}%`,
-                              height: `${(Math.abs(val) / 24) * 100}%`,
-                            }}
+                            className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-[#f3efe6] border border-[#0e0e0d] peer-focus-visible:ring-2 peer-focus-visible:ring-[#f3efe6] peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-[#0e0e0d]"
+                            style={{ bottom: `calc(${pct}% - 7px)` }}
                           />
                         </div>
-                        <div
-                          className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-zinc-100 shadow-md border border-zinc-900"
-                          style={{ bottom: `calc(${pct}% - 7px)` }}
-                        />
-                        <input
-                          type="range"
-                          min={-12}
-                          max={12}
-                          step={0.5}
-                          value={val}
-                          onChange={(e) => onEqBandChange(idx, parseFloat(e.target.value))}
-                          aria-label={`${EQ_LABELS[idx]} Hz band`}
-                          className="absolute opacity-0 cursor-pointer w-36 h-6 -rotate-90"
-                        />
+                        <span className="font-mono text-[10px] text-[#9e978c]">{EQ_LABELS[idx]}</span>
                       </div>
-                      <span className="font-mono text-[10px] text-zinc-500">{EQ_LABELS[idx]}</span>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
-              <p className="text-[11px] text-zinc-500 pt-1">
-                Adjusting any band saves automatically to Custom preset in your browser.
+              <p className="text-[11px] text-[#9e978c] pt-0.5">
+                Adjusting any band saves automatically to Custom in your browser.
               </p>
             </div>
           </div>
@@ -394,16 +402,19 @@ export function RightPanel({
           <div className="p-3 space-y-4">
             {currentTrack && (
               <div className="space-y-1.5">
-                <p className="px-2 text-xs font-medium text-zinc-500">Now Playing</p>
-                <div className="flex items-center gap-3 px-2 py-2 rounded-lg bg-white/[0.05]">
+                <p className="px-2 text-xs font-medium text-[#9e978c]">Now Playing</p>
+                <div
+                  className="flex items-center gap-3 px-2 py-2 rounded-md bg-[#1a1916] border-l-2"
+                  style={{ borderLeftColor: accentCss }}
+                >
                   <CoverArt src={currentTrack.coverUrl} alt={currentTrack.title} size="sm" />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-zinc-50 truncate">{currentTrack.title}</p>
-                    <p className="text-xs text-zinc-400 truncate">
+                    <p className="text-sm font-medium text-[#f3efe6] truncate">{currentTrack.title}</p>
+                    <p className="text-xs text-[#b8b1a6] truncate">
                       {currentTrack.artist} · {isPlaying ? 'Playing' : 'Paused'}
                     </p>
                   </div>
-                  <span className="font-mono text-xs tabular-nums text-zinc-400 shrink-0">
+                  <span className="font-mono text-xs tabular-nums text-[#b8b1a6] shrink-0">
                     {formatTime(currentTrack.duration)}
                   </span>
                 </div>
@@ -412,14 +423,14 @@ export function RightPanel({
 
             <div className="space-y-1">
               <div className="flex items-center justify-between px-2">
-                <p className="text-xs font-medium text-zinc-500">Up Next</p>
-                <span className="font-mono text-[11px] tabular-nums text-zinc-500">
+                <p className="text-xs font-medium text-[#9e978c]">Up Next</p>
+                <span className="font-mono text-[11px] tabular-nums text-[#9e978c]">
                   {upNext.length}
                 </span>
               </div>
               {upNext.length === 0 ? (
                 <div className="px-2 py-8 text-center">
-                  <p className="text-xs text-zinc-500">
+                  <p className="text-xs text-[#9e978c]">
                     {currentTrack
                       ? 'No other tracks queued.'
                       : 'Queue is empty. Import or play a track to build your listening queue.'}
@@ -429,29 +440,29 @@ export function RightPanel({
                 upNext.map((track) => (
                   <div
                     key={track.id}
-                    className="group flex items-center gap-2.5 px-2 py-1.5 rounded-lg transition-colors hover:bg-white/[0.04]"
+                    className="group flex items-center gap-1.5 px-2 py-1.5 rounded-md transition-colors hover:bg-[#1a1916]"
                   >
                     <button
                       type="button"
                       onClick={() => onPlayTrack(track.id)}
-                      className="flex items-center gap-2.5 flex-1 min-w-0 text-left"
+                      className="flex items-center gap-2.5 flex-1 min-w-0 text-left min-h-[44px] xl:min-h-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
                       <CoverArt src={track.coverUrl} alt={track.title} size="xs" />
                       <div className="min-w-0 flex-1">
-                        <p className="text-xs truncate text-zinc-200">{track.title}</p>
-                        <p className="text-[11px] text-zinc-500 truncate">{track.artist}</p>
+                        <p className="text-xs truncate text-[#f3efe6]">{track.title}</p>
+                        <p className="text-[11px] text-[#9e978c] truncate">{track.artist}</p>
                       </div>
                     </button>
-                    <span className="font-mono text-[11px] tabular-nums text-zinc-500 shrink-0 group-hover:hidden">
+                    <span className="hidden xl:inline font-mono text-[11px] tabular-nums text-[#9e978c] shrink-0 group-hover:hidden group-focus-within:hidden">
                       {formatTime(track.duration)}
                     </span>
                     <button
                       type="button"
                       onClick={() => onRemoveFromQueue(track.id)}
                       aria-label={`Remove ${track.title} from queue`}
-                      className="hidden group-hover:flex p-1.5 rounded-md text-zinc-400 hover:text-rose-400 hover:bg-white/[0.08]"
+                      className="flex xl:opacity-0 xl:group-hover:opacity-100 xl:group-focus-within:opacity-100 min-h-[44px] min-w-[44px] xl:min-h-0 xl:min-w-0 xl:p-1.5 items-center justify-center rounded-md text-[#b8b1a6] hover:text-rose-300 hover:bg-[#24231f] transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   </div>
                 ))
@@ -465,13 +476,16 @@ export function RightPanel({
 
   return (
     <>
-      {/* Desktop collapsible panel */}
       <aside className="hidden xl:block w-80 2xl:w-[344px] shrink-0 h-full">{panelBody}</aside>
 
-      {/* Mobile/Tablet overlay drawer */}
-      <div className="fixed inset-0 z-50 xl:hidden flex justify-end">
+      <div
+        className="fixed inset-0 z-50 xl:hidden flex justify-end"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Lyrics, equalizer, and queue"
+      >
         <div
-          className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+          className="fixed inset-0 bg-black/70"
           onClick={onClose}
           aria-hidden="true"
         />

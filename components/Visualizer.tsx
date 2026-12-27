@@ -56,7 +56,7 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
       const { r, g, b } = accent;
 
       // Subtle center baseline
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle = 'rgba(243, 239, 230, 0.12)';
       ctx.lineWidth = 1;
 
       if (mode === 'bars') {
@@ -79,9 +79,9 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
         const data = analyser ? freqData : null;
 
         const grad = ctx.createLinearGradient(0, height, 0, 0);
-        grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.25)`);
-        grad.addColorStop(0.65, `rgba(${r}, ${g}, ${b}, 0.85)`);
-        grad.addColorStop(1, 'rgba(244, 244, 245, 0.92)');
+        grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.28)`);
+        grad.addColorStop(0.65, `rgba(${r}, ${g}, ${b}, 0.88)`);
+        grad.addColorStop(1, 'rgba(243, 239, 230, 0.92)');
 
         const nyquistBins = data ? Math.floor(data.length * 0.58) : barCount;
 
@@ -118,7 +118,7 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
           // Soft peak cap
           const peakH = Math.max(2, peaksRef.current[i] * (height - 14));
           if (peakH > 4) {
-            ctx.fillStyle = `rgba(244, 244, 245, 0.65)`;
+            ctx.fillStyle = 'rgba(243, 239, 230, 0.72)';
             ctx.fillRect(x, Math.max(2, height - peakH - 7), barWidth, 1.5);
           }
         }
@@ -188,33 +188,35 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
   }, [isPlaying, mode, accent]);
 
   return (
-    <div className="relative px-4 sm:px-6 pt-3 pb-2 border-b border-white/[0.06] bg-zinc-950/60 backdrop-blur-md">
+    <div className="relative px-4 sm:px-6 pt-3 pb-2 border-b border-[rgba(243,239,230,0.08)] bg-[#11110f]">
       <div className="flex items-center justify-between gap-3 mb-2">
-        <span className="text-xs font-medium text-zinc-400">Audio Spectrum</span>
+        <span className="text-xs font-medium text-[#b8b1a6]">Audio Spectrum</span>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-zinc-900 border border-white/[0.06]">
+          <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#181714] border border-[rgba(243,239,230,0.08)]">
             <button
               type="button"
+              aria-pressed={mode === 'bars'}
               onClick={() => onModeChange('bars')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 ${
+              className={`flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-2.5 py-1 text-xs rounded-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 ${
                 mode === 'bars'
-                  ? 'bg-zinc-800 text-zinc-100'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-[#24231f] text-[#f3efe6] font-medium'
+                  : 'text-[#b8b1a6] hover:text-[#f3efe6]'
               }`}
             >
-              <BarChart3 className="h-3.5 w-3.5" />
+              <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Bars</span>
             </button>
             <button
               type="button"
+              aria-pressed={mode === 'wave'}
               onClick={() => onModeChange('wave')}
-              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400 ${
+              className={`flex items-center gap-1.5 min-h-[44px] sm:min-h-0 px-2.5 py-1 text-xs rounded-sm transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 ${
                 mode === 'wave'
-                  ? 'bg-zinc-800 text-zinc-100'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-[#24231f] text-[#f3efe6] font-medium'
+                  : 'text-[#b8b1a6] hover:text-[#f3efe6]'
               }`}
             >
-              <Activity className="h-3.5 w-3.5" />
+              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Wave</span>
             </button>
           </div>
@@ -222,13 +224,13 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
             type="button"
             onClick={onClose}
             aria-label="Hide visualizer"
-            className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
+            className="min-h-[44px] min-w-[44px] sm:min-h-0 sm:min-w-0 sm:p-1.5 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
-      <canvas ref={canvasRef} className="w-full h-24 sm:h-28 block" aria-label="Real-time audio visualizer" />
+      <canvas ref={canvasRef} className="w-full h-24 sm:h-28 block" role="img" aria-label="Real-time audio spectrum visualizer" />
     </div>
   );
 }

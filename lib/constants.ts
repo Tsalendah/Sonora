@@ -63,7 +63,7 @@ export const STORAGE_KEYS = {
   visualizerMode: 'sonora:viz-mode:v1',
 } as const;
 
-export const DEFAULT_ACCENT: DominantColor = { r: 20, g: 184, b: 166 }; // refined teal fallback
+export const DEFAULT_ACCENT: DominantColor = { r: 217, g: 138, b: 68 }; // warm copper fallback
 
 export function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';

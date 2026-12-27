@@ -74,23 +74,24 @@ export function Sidebar({
   };
 
   const content = (
-    <div className="flex h-full flex-col bg-zinc-950/90 backdrop-blur-xl border-r border-white/[0.06] select-none">
-      {/* Brand header */}
+    <div className="flex h-full flex-col bg-[#141412] border-r border-[rgba(243,239,230,0.08)] select-none">
       <div className="flex items-center justify-between px-5 pt-5 pb-4">
-        <span className="font-[family-name:var(--font-display)] text-xl font-semibold tracking-tight text-zinc-50 whitespace-nowrap shrink-0">
-          Sonora
-        </span>
+        <div className="min-w-0">
+          <span className="font-[family-name:var(--font-display)] text-xl font-semibold tracking-tight text-[#f3efe6] block leading-none">
+            Sonora
+          </span>
+          <span className="text-[11px] text-[#9e978c] block mt-1">Local Audio</span>
+        </div>
         <button
           type="button"
           onClick={onCloseMobile}
           aria-label="Close navigation"
-          className="lg:hidden p-2 -mr-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]"
+          className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
-      {/* Primary import actions */}
       <div className="px-4 pb-5 grid grid-cols-2 gap-2">
         <button
           type="button"
@@ -98,9 +99,9 @@ export function Sidebar({
             onImportFolder();
             onCloseMobile();
           }}
-          className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-medium hover:bg-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+          className="flex items-center justify-center gap-1.5 min-h-[44px] lg:min-h-[36px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#141412]"
         >
-          <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+          <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>Folder</span>
         </button>
         <button
@@ -109,79 +110,85 @@ export function Sidebar({
             onImportFiles();
             onCloseMobile();
           }}
-          className="flex items-center justify-center gap-1.5 h-9 px-3 rounded-lg bg-zinc-900 border border-white/[0.08] text-zinc-200 text-xs font-medium hover:bg-zinc-800 hover:text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+          className="flex items-center justify-center gap-1.5 min-h-[44px] lg:min-h-[36px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-[#f3efe6] text-xs font-medium hover:bg-[#24231f] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
         >
-          <FileAudio className="h-3.5 w-3.5 shrink-0" />
+          <FileAudio className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>Files</span>
         </button>
       </div>
 
-      {/* Navigation */}
       <nav aria-label="Library navigation" className="px-3 space-y-0.5">
+        <p className="px-3 pb-1 text-[11px] font-medium text-[#9e978c]">Library</p>
         {navItems.map(({ id, label, count, icon: Icon }) => {
           const active = activeView === id;
           return (
             <button
               key={id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => handlePick(id)}
               className={cn(
-                'w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg text-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400',
+                'w-full flex items-center justify-between gap-2 min-h-[44px] lg:min-h-[38px] px-3 rounded-md border-l-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
                 active
-                  ? 'bg-white/[0.08] text-zinc-50 font-medium'
-                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
+                  ? 'border-[#d98a44] bg-[#1d1c19] text-[#f3efe6] font-medium'
+                  : 'border-transparent text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1a1916]'
               )}
             >
               <span className="flex items-center gap-2.5 min-w-0">
-                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span className="truncate">{label}</span>
               </span>
-              <span className="font-mono text-xs tabular-nums text-zinc-500">{count}</span>
+              <span className="font-mono text-xs tabular-nums text-[#9e978c]">{count}</span>
             </button>
           );
         })}
       </nav>
 
-      <div className="mx-4 my-4 h-px bg-white/[0.06]" />
+      <div className="mx-4 my-4 h-px bg-[rgba(243,239,230,0.08)]" />
 
-      {/* Playlists section */}
       <div className="flex-1 min-h-0 flex flex-col px-3">
         <div className="flex items-center justify-between px-2 mb-2">
-          <span className="text-xs font-medium text-zinc-500">Your Playlists</span>
+          <span className="text-[11px] font-medium text-[#9e978c]">Your Playlists</span>
           <button
             type="button"
             onClick={() => setCreating((v) => !v)}
             aria-label="Create new playlist"
-            className="p-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400"
+            aria-expanded={creating}
+            className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:p-1.5 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
 
         {creating && (
           <form onSubmit={handleSubmit} className="px-1 mb-2">
+            <label htmlFor="sidebar-playlist-name" className="sr-only">
+              Playlist name
+            </label>
             <input
+              id="sidebar-playlist-name"
               autoFocus
               type="text"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
+                  e.stopPropagation();
                   setCreating(false);
                   setNewName('');
                 }
               }}
               placeholder="Playlist name..."
               maxLength={48}
-              className="w-full h-8 px-2.5 rounded-lg bg-zinc-900 border border-white/[0.12] text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-zinc-400"
+              className="w-full h-9 lg:h-8 px-2.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.16)] text-xs text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60"
             />
           </form>
         )}
 
         <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
           {playlists.length === 0 ? (
-            <p className="px-2 py-3 text-xs text-zinc-500 leading-relaxed">
-              No playlists yet. Press + to organize tracks and export .m3u8 files.
+            <p className="px-2 py-3 text-xs text-[#9e978c] leading-relaxed">
+              No playlists yet. Use + to group tracks and export .m3u8 files.
             </p>
           ) : (
             playlists.map((pl) => {
@@ -191,41 +198,44 @@ export function Sidebar({
                 <div
                   key={pl.id}
                   className={cn(
-                    'group flex items-center gap-1 rounded-lg transition-colors',
-                    active ? 'bg-white/[0.08]' : 'hover:bg-white/[0.04]'
+                    'group flex items-center gap-0.5 rounded-md border-l-2 transition-colors',
+                    active
+                      ? 'border-[#d98a44] bg-[#1d1c19]'
+                      : 'border-transparent hover:bg-[#1a1916]'
                   )}
                 >
                   <button
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => handlePick(viewKey)}
                     className={cn(
-                      'flex-1 min-w-0 flex items-center justify-between gap-2 px-2.5 py-2 text-left text-xs transition-colors',
-                      active ? 'text-zinc-50 font-medium' : 'text-zinc-400 group-hover:text-zinc-100'
+                      'flex-1 min-w-0 flex items-center justify-between gap-2 min-h-[44px] lg:min-h-[34px] px-2.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-md',
+                      active ? 'text-[#f3efe6] font-medium' : 'text-[#b8b1a6] group-hover:text-[#f3efe6]'
                     )}
                   >
                     <span className="truncate">{pl.name}</span>
-                    <span className="font-mono text-[11px] tabular-nums text-zinc-500 shrink-0 group-hover:hidden">
+                    <span className="font-mono text-[11px] tabular-nums text-[#9e978c] shrink-0">
                       {pl.trackKeys.length}
                     </span>
                   </button>
-                  <div className="hidden group-hover:flex items-center pr-1 shrink-0">
+                  <div className="flex items-center pr-1 shrink-0 lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100 transition-opacity">
                     <button
                       type="button"
                       onClick={() => onExportPlaylist(pl)}
-                      title="Export .M3U"
+                      title="Export .m3u8"
                       aria-label={`Export ${pl.name} as M3U8`}
-                      className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08]"
+                      className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:p-1.5 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
-                      <Download className="h-3 w-3" />
+                      <Download className="h-3.5 w-3.5 lg:h-3 lg:w-3" aria-hidden="true" />
                     </button>
                     <button
                       type="button"
                       onClick={() => onDeletePlaylist(pl.id)}
                       title="Delete playlist"
                       aria-label={`Delete ${pl.name}`}
-                      className="p-1.5 rounded-md text-zinc-400 hover:text-rose-400 hover:bg-white/[0.08]"
+                      className="min-h-[44px] min-w-[44px] lg:min-h-0 lg:min-w-0 lg:p-1.5 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-rose-300 hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
-                      <Trash2 className="h-3 w-3" />
+                      <Trash2 className="h-3.5 w-3.5 lg:h-3 lg:w-3" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -235,15 +245,14 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Footer utility */}
       {totalTracks > 0 && (
-        <div className="p-3 border-t border-white/[0.06]">
+        <div className="p-3 border-t border-[rgba(243,239,230,0.08)]">
           <button
             type="button"
             onClick={onClearLibrary}
-            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04] transition-colors"
+            className="w-full flex items-center justify-center gap-2 min-h-[44px] lg:min-h-[36px] px-3 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Clear Library</span>
           </button>
         </div>
@@ -253,18 +262,16 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop sidebar */}
       <aside className="hidden lg:block w-60 xl:w-64 shrink-0 h-full">{content}</aside>
 
-      {/* Mobile slide-over drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="fixed inset-0 z-50 lg:hidden flex" role="dialog" aria-modal="true" aria-label="Library navigation">
           <div
-            className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/70"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative w-72 max-w-[82vw] h-full shadow-2xl">{content}</aside>
+          <aside className="relative w-72 max-w-[84vw] h-full shadow-2xl">{content}</aside>
         </div>
       )}
     </>

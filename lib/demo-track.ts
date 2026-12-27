@@ -1,7 +1,7 @@
 import { parseLrc } from './metadata';
 import type { Track } from './types';
 
-const DEMO_LRC = `[00:00.00]Sonora — Warm Analog Test Signal
+const DEMO_LRC = `[00:00.00]Sonora: Warm Analog Test Signal
 [00:03.20]Midnight refraction over matte slate glass
 [00:06.80]Low sub-bass blooming softly below eighty hertz
 [00:10.40]Switch the equalizer to feel every harmonic bend
@@ -9,7 +9,7 @@ const DEMO_LRC = `[00:00.00]Sonora — Warm Analog Test Signal
 [00:18.00]Vocal Boost opens the center with quiet clarity
 [00:21.60]Watch the frequency bars breathe in real time
 [00:25.20]Drag your own FLAC, MP3, or WAV files anytime
-[00:28.80]End of loop — ready for your local library`;
+[00:28.80]End of loop, ready for your local library`;
 
 function encodeWavPcm16(left: Float32Array, right: Float32Array, sampleRate: number): Blob {
   const numFrames = left.length;

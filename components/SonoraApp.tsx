@@ -22,6 +22,7 @@ import {
   AudioWaveform,
   Check,
   X,
+  AlertCircle,
 } from 'lucide-react';
 import {
   DEFAULT_ACCENT,
@@ -140,6 +141,7 @@ export function SonoraApp() {
   const [playlistMenuTrackId, setPlaylistMenuTrackId] = useState<string | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
 
   const dragCounterRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
@@ -295,6 +297,7 @@ export function SonoraApp() {
 
       setCurrentTrackId(track.id);
       setDuration(track.duration || 0);
+      setPlaybackError(null);
       setRecentKeys((prev) => [track.key, ...prev.filter((k) => k !== track.key)].slice(0, 50));
 
       if (el.src !== track.url) {
@@ -504,9 +507,24 @@ export function SonoraApp() {
     }
   }, [currentTrack, isPlaying]);
 
-  // Keyboard shortcuts (Space, Left/Right 5s, Up/Down volume, M mute)
+  // Keyboard shortcuts (Escape, Space, Left/Right 5s, Up/Down volume, M mute)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (playlistMenuTrackId) {
+          setPlaylistMenuTrackId(null);
+          return;
+        }
+        if (mobileSidebarOpen) {
+          setMobileSidebarOpen(false);
+          return;
+        }
+        if (rightPanelOpen && window.innerWidth < 1280) {
+          setRightPanelOpen(false);
+          return;
+        }
+      }
+
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -550,9 +568,9 @@ export function SonoraApp() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSeek, togglePlay]);
+  }, [handleSeek, mobileSidebarOpen, playlistMenuTrackId, rightPanelOpen, togglePlay]);
 
-  // ---------- Import Pipeline (Files, Folders, Drag & Drop, LRC Auto-pairing) ----------
+  // Import pipeline (files, folders, drag and drop, .lrc auto-pairing)
 
   const ingestFiles = useCallback(
     async (fileList: File[]) => {
@@ -727,6 +745,7 @@ export function SonoraApp() {
   };
 
   const handleLoadDemoTrack = useCallback(async () => {
+    setPlaybackError(null);
     const existing = tracksRef.current.find((t) => t.isDemo);
     if (existing) {
       await playTrack(existing, true);
@@ -771,7 +790,7 @@ export function SonoraApp() {
     await ingestFiles(files);
   };
 
-  // ---------- Equalizer Handlers ----------
+  // Equalizer handlers
 
   const handleEqBandChange = (index: number, db: number) => {
     const nextBands = [...eq.bands];
@@ -827,7 +846,7 @@ export function SonoraApp() {
     });
   };
 
-  // ---------- Playlist & Track Management ----------
+  // Playlist and track management
 
   const toggleFavorite = (trackKey: string) => {
     setFavoriteKeys((prev) =>
@@ -915,10 +934,11 @@ export function SonoraApp() {
     setCurrentTrackId(null);
     setIsPlaying(false);
     setDuration(0);
+    setPlaybackError(null);
     showToast('Library cleared and object URLs released');
   };
 
-  // ---------- Filtering & Sorting ----------
+  // Filtering and sorting
 
   const tracksByKey = useMemo(() => new Map(tracks.map((t) => [t.key, t])), [tracks]);
 
@@ -1005,12 +1025,19 @@ export function SonoraApp() {
     const keySet = new Set(tracks.map((t) => t.key));
     return recentKeys.filter((k) => keySet.has(k)).length;
   }, [tracks, recentKeys]);
+  const totalDuration = useMemo(
+    () =>
+      filteredTracks.reduce(
+        (sum, t) => sum + (Number.isFinite(t.duration) && t.duration > 0 ? t.duration : 0),
+        0
+      ),
+    [filteredTracks]
+  );
 
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
 
   return (
-    <div className="h-[100dvh] w-full flex flex-col bg-zinc-950 text-zinc-100 overflow-hidden">
-      {/* Hidden audio element wired to Web Audio API */}
+    <div className="h-[100dvh] w-full flex flex-col bg-[#0e0e0d] text-[#f3efe6] overflow-hidden">
       <audio
         ref={audioRef}
         preload="metadata"
@@ -1025,9 +1052,19 @@ export function SonoraApp() {
             }
           }
         }}
-        onPlay={() => setIsPlaying(true)}
+        onPlay={() => {
+          setPlaybackError(null);
+          setIsPlaying(true);
+        }}
         onPause={() => setIsPlaying(false)}
         onEnded={handleTrackEnded}
+        onError={() => {
+          if (!currentTrack) return;
+          setIsPlaying(false);
+          setPlaybackError(
+            `Could not play "${currentTrack.title}". The file may be unsupported or corrupted.`
+          );
+        }}
       />
 
       {/* Hidden file pickers */}
@@ -1082,134 +1119,140 @@ export function SonoraApp() {
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
 
-        {/* Center Main Content Area with Drag & Drop */}
         <main
-          className="relative flex-1 min-w-0 flex flex-col overflow-hidden bg-zinc-950"
+          className="relative flex-1 min-w-0 flex flex-col overflow-hidden bg-[#0e0e0d]"
           onDragEnter={handleDragEnter}
           onDragLeave={handleDragLeave}
           onDragOver={handleDragOver}
           onDrop={handleDrop}
         >
-          {/* Dynamic dominant-color ambient header gradient */}
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 h-56 transition-opacity duration-500"
-            style={{
-              background: `radial-gradient(ellipse 80% 70% at 25% 0%, rgba(${accent.r}, ${accent.g}, ${accent.b}, 0.20), transparent 72%)`,
-            }}
-            aria-hidden="true"
-          />
-
-          {/* Top Workspace Header */}
-          <header className="relative z-10 shrink-0 px-4 sm:px-6 pt-4 pb-3 border-b border-white/[0.06] backdrop-blur-sm">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
+          <header className="relative z-10 shrink-0 px-4 sm:px-6 pt-4 pb-3 border-b border-[rgba(243,239,230,0.08)] bg-[#141412]">
+            <div className="flex items-center justify-between gap-2 sm:gap-3">
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileSidebarOpen(true)}
-                  aria-label="Open navigation"
-                  className="lg:hidden p-2 -ml-2 rounded-lg text-zinc-300 hover:text-white hover:bg-white/[0.06]"
+                  aria-label="Open library menu"
+                  aria-expanded={mobileSidebarOpen}
+                  className="lg:hidden min-h-[44px] px-2.5 -ml-2 flex items-center gap-1.5 rounded-md border border-[rgba(243,239,230,0.1)] bg-[#1c1b18] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                 >
-                  <Menu className="h-5 w-5" />
+                  <Menu className="h-4 w-4" aria-hidden="true" />
+                  <span>Menu</span>
                 </button>
                 <div className="min-w-0">
-                  <h1 className="font-[family-name:var(--font-display)] text-lg sm:text-2xl font-semibold tracking-tight text-zinc-50 truncate">
+                  <h1 className="font-[family-name:var(--font-display)] text-lg sm:text-2xl font-semibold tracking-tight text-[#f3efe6] truncate leading-tight">
                     {viewTitle}
                   </h1>
-                  <p className="text-xs text-zinc-400 flex items-center gap-1.5 mt-0.5">
+                  <p className="text-xs text-[#b8b1a6] flex items-center gap-1.5 mt-0.5 truncate">
                     <span className="font-mono tabular-nums">
                       {activeView === 'playlists'
-                        ? `${playlists.length} playlists`
+                        ? `${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'}`
                         : `${filteredTracks.length} ${filteredTracks.length === 1 ? 'track' : 'tracks'}`}
                     </span>
+                    {activeView !== 'playlists' && totalDuration > 0 && (
+                      <>
+                        <span aria-hidden="true" className="text-[#9e978c]">·</span>
+                        <span className="font-mono tabular-nums">{formatTime(totalDuration)}</span>
+                      </>
+                    )}
                     {importing && (
                       <>
-                        <span aria-hidden="true" className="text-zinc-600">·</span>
-                        <span className="text-zinc-200">Reading metadata...</span>
+                        <span aria-hidden="true" className="text-[#9e978c]">·</span>
+                        <span className="text-[#f3efe6]">Reading metadata...</span>
                       </>
                     )}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {activePlaylist && (
                   <button
                     type="button"
                     onClick={() => exportPlaylist(activePlaylist)}
-                    className="flex items-center gap-1.5 h-9 px-3 rounded-lg bg-zinc-900 border border-white/[0.08] text-xs font-medium text-zinc-200 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Export .M3U</span>
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Export .m3u8</span>
                   </button>
                 )}
 
                 <button
                   type="button"
+                  aria-pressed={showVisualizer}
                   onClick={() => setShowVisualizer((v) => !v)}
                   aria-label="Toggle visualizer"
-                  className="sm:hidden p-2 rounded-lg text-zinc-300 hover:bg-white/[0.06]"
+                  className="sm:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                 >
-                  <AudioWaveform className="h-4 w-4" />
+                  <AudioWaveform className="h-4 w-4" aria-hidden="true" />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleLoadDemoTrack}
-                  className="flex items-center gap-1.5 h-9 px-3 rounded-lg bg-zinc-900/90 border border-white/[0.1] text-xs font-medium text-zinc-100 hover:bg-zinc-800 transition-colors whitespace-nowrap shrink-0"
+                  className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                 >
-                  <PlayCircle className="h-3.5 w-3.5" style={{ color: accentCss }} />
+                  <PlayCircle className="h-3.5 w-3.5" style={{ color: accentCss }} aria-hidden="true" />
                   <span className="hidden sm:inline">Load Demo Track</span>
                   <span className="sm:hidden">Demo</span>
                 </button>
 
                 <button
                   type="button"
+                  aria-pressed={rightPanelOpen}
                   onClick={() => setRightPanelOpen((o) => !o)}
                   aria-label="Toggle side panel"
-                  className="hidden sm:flex xl:hidden p-2 rounded-lg bg-zinc-900 border border-white/[0.08] text-zinc-200 hover:bg-zinc-800"
+                  className="hidden sm:flex xl:hidden min-h-[36px] min-w-[36px] items-center justify-center rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                 >
-                  <PanelRight className="h-4 w-4" />
+                  <PanelRight className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
 
-            {/* Search & filter controls */}
             {activeView !== 'playlists' && (
               <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
                 <div className="relative flex-1 min-w-0">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-zinc-500" />
+                  <label htmlFor="library-search" className="sr-only">
+                    Search tracks
+                  </label>
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#9e978c]"
+                    aria-hidden="true"
+                  />
                   <input
+                    id="library-search"
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search title, artist, album, or format..."
-                    className="w-full h-9 pl-9 pr-8 rounded-lg bg-zinc-900/80 border border-white/[0.07] text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/[0.2] transition-colors"
+                    className="w-full min-h-[44px] sm:min-h-[36px] pl-9 pr-10 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.1)] text-sm text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60 transition-colors"
                   />
                   {searchQuery && (
                     <button
                       type="button"
                       onClick={() => setSearchQuery('')}
                       aria-label="Clear search"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-zinc-500 hover:text-zinc-200"
+                      className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
                 </div>
 
-                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 sm:pb-0 shrink-0">
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5 sm:pb-0 shrink-0" role="group" aria-label="Filter by audio format">
                   {(['ALL', 'FLAC', 'MP3', 'WAV', 'M4A', 'OGG'] as const).map((fmt) => {
                     const active = formatFilter === fmt;
                     return (
                       <button
                         key={fmt}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setFormatFilter(fmt)}
                         className={cn(
-                          'h-8 px-2.5 rounded-lg text-xs font-mono transition-colors whitespace-nowrap shrink-0',
+                          'min-h-[40px] sm:min-h-[32px] px-2.5 rounded-md text-xs font-mono transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
                           active
-                            ? 'bg-zinc-100 text-zinc-950 font-medium'
-                            : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]'
+                            ? 'bg-[#f3efe6] text-[#0e0e0d] font-medium'
+                            : 'text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18]'
                         )}
                       >
                         {fmt === 'ALL' ? 'All' : fmt}
@@ -1221,7 +1264,39 @@ export function SonoraApp() {
             )}
           </header>
 
-          {/* Optional collapsible real-time Audio Visualizer */}
+          {playbackError && (
+            <div
+              role="alert"
+              className="relative z-10 shrink-0 px-4 sm:px-6 py-2.5 border-b border-rose-400/25 bg-[#201414] flex flex-wrap items-center justify-between gap-2 text-xs text-rose-100"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="h-4 w-4 text-rose-300 shrink-0" aria-hidden="true" />
+                <span className="truncate">{playbackError}</span>
+              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {activeQueueTracks.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlaybackError(null);
+                      void handleNext();
+                    }}
+                    className="px-2.5 py-1 rounded-md bg-rose-200/15 hover:bg-rose-200/25 text-rose-100 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
+                  >
+                    Skip Next
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPlaybackError(null)}
+                  className="px-2 py-1 rounded-md text-rose-200 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
           {showVisualizer && (
             <div className="relative z-10 shrink-0">
               <Visualizer
@@ -1234,7 +1309,6 @@ export function SonoraApp() {
             </div>
           )}
 
-          {/* Content Scroll Area */}
           <div className="relative z-10 flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4">
             {activeView === 'playlists' ? (
               <div className="space-y-6 max-w-4xl">
@@ -1246,29 +1320,33 @@ export function SonoraApp() {
                     createPlaylist(trimmed);
                     setNewPlaylistName('');
                   }}
-                  className="flex items-center gap-2"
+                  className="flex flex-col sm:flex-row sm:items-center gap-2"
                 >
+                  <label htmlFor="new-playlist-input" className="sr-only">
+                    New playlist name
+                  </label>
                   <input
+                    id="new-playlist-input"
                     type="text"
                     value={newPlaylistName}
                     onChange={(e) => setNewPlaylistName(e.target.value)}
                     placeholder="New playlist name..."
                     maxLength={48}
-                    className="flex-1 max-w-xs h-9 px-3 rounded-lg bg-zinc-900 border border-white/[0.08] text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-white/[0.2]"
+                    className="flex-1 sm:max-w-xs min-h-[44px] sm:min-h-[36px] px-3 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] text-sm text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60"
                   />
                   <button
                     type="submit"
-                    className="flex items-center gap-1.5 h-9 px-4 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-medium hover:bg-white transition-colors whitespace-nowrap shrink-0"
+                    className="flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-4 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
                   >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Create</span>
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Create Playlist</span>
                   </button>
                 </form>
 
                 {playlists.length === 0 ? (
                   <div className="py-16 text-center">
-                    <p className="text-sm text-zinc-300 font-medium mb-1">No playlists created yet</p>
-                    <p className="text-xs text-zinc-500">
+                    <p className="text-sm text-[#f3efe6] font-medium mb-1">No playlists created yet</p>
+                    <p className="text-xs text-[#9e978c]">
                       Create a playlist above, add local tracks from the table, and export standard .m3u8 files.
                     </p>
                   </div>
@@ -1281,19 +1359,19 @@ export function SonoraApp() {
                       return (
                         <div
                           key={pl.id}
-                          className="p-4 rounded-xl bg-zinc-900/60 border border-white/[0.06] flex flex-col justify-between gap-4 hover:border-white/[0.12] transition-colors"
+                          className="p-4 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.08)] flex flex-col justify-between gap-4 hover:border-[rgba(243,239,230,0.18)] transition-colors"
                         >
                           <button
                             type="button"
                             onClick={() => setActiveView(`playlist:${pl.id}`)}
-                            className="text-left min-w-0"
+                            className="text-left min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                           >
-                            <h2 className="text-sm font-semibold text-zinc-100 truncate">{pl.name}</h2>
-                            <p className="text-xs text-zinc-500 font-mono tabular-nums mt-1">
+                            <h2 className="text-sm font-semibold text-[#f3efe6] truncate">{pl.name}</h2>
+                            <p className="text-xs text-[#9e978c] font-mono tabular-nums mt-1">
                               {pl.trackKeys.length} saved · {plLoadedTracks.length} loaded
                             </p>
                           </button>
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
+                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[rgba(243,239,230,0.06)]">
                             <button
                               type="button"
                               onClick={() => {
@@ -1307,27 +1385,27 @@ export function SonoraApp() {
                                   setActiveView(`playlist:${pl.id}`);
                                 }
                               }}
-                              className="flex items-center gap-1.5 text-xs font-medium text-zinc-200 hover:text-white"
+                              className="flex items-center gap-1.5 min-h-[40px] sm:min-h-0 text-xs font-medium text-[#f3efe6] hover:text-white rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                             >
-                              <Play className="h-3.5 w-3.5 fill-current" />
+                              <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
                               <span>Play</span>
                             </button>
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => exportPlaylist(pl)}
-                                className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]"
+                                className="flex items-center gap-1 min-h-[40px] sm:min-h-0 px-2 py-1 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                               >
-                                <Download className="h-3.5 w-3.5" />
-                                <span>.M3U</span>
+                                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>.m3u8</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => deletePlaylist(pl.id)}
                                 aria-label={`Delete ${pl.name}`}
-                                className="p-1.5 rounded-md text-zinc-500 hover:text-rose-400 hover:bg-white/[0.06]"
+                                className="min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 sm:p-1.5 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-rose-300 hover:bg-[#1c1b18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
                             </div>
                           </div>
@@ -1339,18 +1417,13 @@ export function SonoraApp() {
               </div>
             ) : filteredTracks.length === 0 ? (
               <div className="h-full min-h-[280px] flex flex-col items-center justify-center px-4 text-center">
-                <div
-                  className="h-14 w-14 rounded-2xl border border-white/[0.08] flex items-center justify-center mb-4 bg-zinc-900/70"
-                  style={{
-                    boxShadow: `0 0 40px -10px rgba(${accent.r}, ${accent.g}, ${accent.b}, 0.45)`,
-                  }}
-                >
-                  <Upload className="h-6 w-6 text-zinc-300" strokeWidth={1.5} />
+                <div className="h-14 w-14 rounded-lg border border-[rgba(243,239,230,0.12)] flex items-center justify-center mb-4 bg-[#141412]">
+                  <Upload className="h-6 w-6 text-[#b8b1a6]" strokeWidth={1.5} aria-hidden="true" />
                 </div>
-                <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-zinc-100 mb-1">
+                <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-[#f3efe6] mb-1">
                   {tracks.length === 0 ? 'Drop your music library here' : 'No matching tracks'}
                 </h2>
-                <p className="text-sm text-zinc-400 max-w-md leading-relaxed mb-6">
+                <p className="text-sm text-[#b8b1a6] max-w-md leading-relaxed mb-6">
                   {tracks.length === 0
                     ? 'Plays FLAC, MP3, WAV, M4A, and OGG directly in your browser. Folders with matching .lrc files pair automatically.'
                     : 'Adjust your search query or format filter to see more tracks.'}
@@ -1360,25 +1433,25 @@ export function SonoraApp() {
                     <button
                       type="button"
                       onClick={() => folderInputRef.current?.click()}
-                      className="flex items-center gap-2 h-10 px-4 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-medium hover:bg-white transition-colors"
+                      className="flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e0e0d]"
                     >
-                      <FolderOpen className="h-4 w-4" />
+                      <FolderOpen className="h-4 w-4" aria-hidden="true" />
                       <span>Import Folder</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="flex items-center gap-2 h-10 px-4 rounded-lg bg-zinc-900 border border-white/[0.1] text-zinc-100 text-xs font-medium hover:bg-zinc-800 transition-colors"
+                      className="flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] text-[#f3efe6] text-xs font-medium hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
-                      <FileAudio className="h-4 w-4" />
+                      <FileAudio className="h-4 w-4" aria-hidden="true" />
                       <span>Import Files</span>
                     </button>
                     <button
                       type="button"
                       onClick={handleLoadDemoTrack}
-                      className="flex items-center gap-2 h-10 px-4 rounded-lg bg-zinc-900/60 border border-white/[0.08] text-zinc-200 text-xs font-medium hover:bg-zinc-800 transition-colors"
+                      className="flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.1)] text-[#f3efe6] text-xs font-medium hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
-                      <PlayCircle className="h-4 w-4" style={{ color: accentCss }} />
+                      <PlayCircle className="h-4 w-4" style={{ color: accentCss }} aria-hidden="true" />
                       <span>Load Demo Track</span>
                     </button>
                   </div>
@@ -1386,13 +1459,12 @@ export function SonoraApp() {
               </div>
             ) : (
               <div className="w-full">
-                {/* Table Header */}
-                <div className="hidden md:grid grid-cols-[2.25rem_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_4.5rem_4.5rem_5.5rem] items-center gap-3 px-3 pb-2 border-b border-white/[0.06] text-xs font-medium text-zinc-500 select-none">
+                <div className="hidden md:grid grid-cols-[2.25rem_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_4.5rem_4.5rem_5.5rem] items-center gap-3 px-3 pb-2 border-b border-[rgba(243,239,230,0.08)] text-xs font-medium text-[#9e978c] select-none">
                   <span className="text-center">#</span>
                   <button
                     type="button"
                     onClick={() => handleSort('title')}
-                    className="flex items-center gap-1.5 text-left hover:text-zinc-200 transition-colors"
+                    className="flex items-center gap-1.5 text-left hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
                   >
                     <span>Title</span>
                     {renderSortIcon('title')}
@@ -1400,7 +1472,7 @@ export function SonoraApp() {
                   <button
                     type="button"
                     onClick={() => handleSort('artist')}
-                    className="flex items-center gap-1.5 text-left hover:text-zinc-200 transition-colors"
+                    className="flex items-center gap-1.5 text-left hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
                   >
                     <span>Artist</span>
                     {renderSortIcon('artist')}
@@ -1409,7 +1481,7 @@ export function SonoraApp() {
                   <button
                     type="button"
                     onClick={() => handleSort('format')}
-                    className="flex items-center gap-1 text-left hover:text-zinc-200 transition-colors"
+                    className="flex items-center gap-1 text-left hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
                   >
                     <span>Format</span>
                     {renderSortIcon('format')}
@@ -1417,7 +1489,7 @@ export function SonoraApp() {
                   <button
                     type="button"
                     onClick={() => handleSort('duration')}
-                    className="flex items-center justify-end gap-1 hover:text-zinc-200 transition-colors"
+                    className="flex items-center justify-end gap-1 hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
                   >
                     <span>Time</span>
                     {renderSortIcon('duration')}
@@ -1425,8 +1497,7 @@ export function SonoraApp() {
                   <span className="text-right">Actions</span>
                 </div>
 
-                {/* Track Rows */}
-                <div className="divide-y divide-white/[0.03] mt-1">
+                <div className="divide-y divide-[rgba(243,239,230,0.05)] mt-1">
                   {filteredTracks.map((track, idx) => {
                     const isCurrent = currentTrackId === track.id;
                     const fav = favoriteSet.has(track.key);
@@ -1434,11 +1505,13 @@ export function SonoraApp() {
                       <div
                         key={track.id}
                         className={cn(
-                          'group relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.25rem_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_4.5rem_4.5rem_5.5rem] items-center gap-3 px-2.5 sm:px-3 py-2 rounded-lg transition-colors',
-                          isCurrent ? 'bg-white/[0.06]' : 'hover:bg-white/[0.035]'
+                          'group relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.25rem_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_4.5rem_4.5rem_5.5rem] items-center gap-2 md:gap-3 px-2 sm:px-3 py-2 rounded-md border-l-2 transition-colors',
+                          isCurrent
+                            ? 'bg-[#1a1916]'
+                            : 'border-transparent hover:bg-[#141412]'
                         )}
+                        style={isCurrent ? { borderLeftColor: accentCss } : undefined}
                       >
-                        {/* Index / Play button (desktop) */}
                         <button
                           type="button"
                           onClick={() =>
@@ -1451,21 +1524,20 @@ export function SonoraApp() {
                                 )
                           }
                           aria-label={isCurrent && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
-                          className="hidden md:flex items-center justify-center h-8 w-8 rounded-md font-mono text-xs tabular-nums text-zinc-500 hover:text-zinc-100"
+                          className="hidden md:flex items-center justify-center h-8 w-8 rounded-md font-mono text-xs tabular-nums text-[#9e978c] hover:text-[#f3efe6] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                         >
                           {isCurrent && isPlaying ? (
-                            <Pause className="h-3.5 w-3.5 fill-current" style={{ color: accentCss }} />
+                            <Pause className="h-3.5 w-3.5 fill-current" style={{ color: accentCss }} aria-hidden="true" />
                           ) : isCurrent ? (
-                            <Play className="h-3.5 w-3.5 fill-current" style={{ color: accentCss }} />
+                            <Play className="h-3.5 w-3.5 fill-current" style={{ color: accentCss }} aria-hidden="true" />
                           ) : (
                             <>
-                              <span className="group-hover:hidden">{idx + 1}</span>
-                              <Play className="hidden group-hover:block h-3.5 w-3.5 fill-current text-zinc-100" />
+                              <span className="group-hover:hidden group-focus-within:hidden">{idx + 1}</span>
+                              <Play className="hidden group-hover:block group-focus-within:block h-3.5 w-3.5 fill-current text-[#f3efe6]" aria-hidden="true" />
                             </>
                           )}
                         </button>
 
-                        {/* Cover + Title (clickable to play) */}
                         <button
                           type="button"
                           onClick={() =>
@@ -1477,89 +1549,86 @@ export function SonoraApp() {
                                   filteredTracks.map((t) => t.id)
                                 )
                           }
-                          className="flex items-center gap-3 min-w-0 text-left"
+                          className="flex items-center gap-3 min-w-0 min-h-[44px] md:min-h-0 text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                         >
                           <CoverArt src={track.coverUrl} alt={track.title} size="xs" />
                           <div className="min-w-0 flex-1">
                             <p
                               className={cn(
                                 'text-sm truncate leading-tight',
-                                isCurrent ? 'font-semibold text-zinc-50' : 'font-medium text-zinc-100'
+                                isCurrent ? 'font-semibold text-[#f3efe6]' : 'font-medium text-[#f3efe6]'
                               )}
                               style={isCurrent ? { color: accentCss } : undefined}
                             >
                               {track.title}
                             </p>
-                            <p className="text-xs text-zinc-400 truncate md:hidden mt-0.5">
-                              {track.artist} · <span className="font-mono text-[10px] text-zinc-500">{track.format}</span>
+                            <p className="text-xs text-[#b8b1a6] truncate md:hidden mt-0.5">
+                              {track.artist} · <span className="font-mono text-[10px] text-[#9e978c]">{track.format}</span>
                               {track.lyrics && track.lyrics.length > 0 && (
-                                <span className="text-zinc-500"> · LRC</span>
+                                <span className="text-[#9e978c]"> · LRC</span>
                               )}
                             </p>
                             {track.lyrics && track.lyrics.length > 0 && (
-                              <span className="hidden md:inline text-[10px] text-zinc-500">
+                              <span className="hidden md:inline text-[10px] text-[#9e978c]">
                                 Synced lyrics
                               </span>
                             )}
                           </div>
                         </button>
 
-                        {/* Artist (desktop) */}
-                        <span className="hidden md:block text-sm text-zinc-400 truncate">
+                        <span className="hidden md:block text-sm text-[#b8b1a6] truncate">
                           {track.artist}
                         </span>
 
-                        {/* Album (desktop) */}
-                        <span className="hidden md:block text-sm text-zinc-500 truncate">
+                        <span className="hidden md:block text-sm text-[#9e978c] truncate">
                           {track.album}
                         </span>
 
-                        {/* Format (clean unboxed typographic label) */}
-                        <span className="hidden md:block font-mono text-[11px] text-zinc-400">
+                        <span className="hidden md:block font-mono text-[11px] text-[#b8b1a6]">
                           {track.format}
                         </span>
 
-                        {/* Duration */}
-                        <span className="hidden md:block font-mono text-xs tabular-nums text-zinc-400 text-right">
+                        <span className="hidden md:block font-mono text-xs tabular-nums text-[#b8b1a6] text-right">
                           {formatTime(track.duration)}
                         </span>
 
-                        {/* Row actions */}
-                        <div className="flex items-center justify-end gap-0.5">
-                          <span className="md:hidden font-mono text-[11px] tabular-nums text-zinc-500 mr-1.5">
+                        <div className="flex items-center justify-end">
+                          <span className="md:hidden font-mono text-[11px] tabular-nums text-[#9e978c] mr-1">
                             {formatTime(track.duration)}
                           </span>
                           <button
                             type="button"
+                            aria-pressed={fav}
                             onClick={() => toggleFavorite(track.key)}
                             aria-label={fav ? 'Remove favorite' : 'Add favorite'}
                             className={cn(
-                              'p-1.5 rounded-md transition-colors',
-                              fav ? 'text-rose-400' : 'text-zinc-500 hover:text-zinc-200'
+                              'min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 md:p-1.5 flex items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                              fav ? 'text-rose-300' : 'text-[#9e978c] hover:text-[#f3efe6]'
                             )}
                           >
-                            <Heart className={cn('h-3.5 w-3.5', fav && 'fill-current')} />
+                            <Heart className={cn('h-3.5 w-3.5', fav && 'fill-current')} aria-hidden="true" />
                           </button>
 
                           <div className="relative">
                             <button
                               type="button"
+                              aria-expanded={playlistMenuTrackId === track.id}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setPlaylistMenuTrackId((prev) => (prev === track.id ? null : track.id));
                               }}
                               aria-label="Add to playlist"
-                              className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-100 transition-colors"
+                              className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 md:p-1.5 flex items-center justify-center rounded-md text-[#9e978c] hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                             >
-                              <ListPlus className="h-3.5 w-3.5" />
+                              <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
 
                             {playlistMenuTrackId === track.id && (
                               <div
                                 onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-8 z-40 w-48 rounded-xl bg-zinc-900 border border-white/[0.1] shadow-2xl p-1.5 space-y-0.5"
+                                className="absolute right-0 top-10 md:top-8 z-40 w-48 rounded-md bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-1.5 space-y-0.5"
                               >
-                                <p className="px-2 py-1 text-[11px] font-medium text-zinc-500">
+                                <p className="px-2 py-1 text-[11px] font-medium text-[#9e978c]">
                                   Add to playlist
                                 </p>
                                 {playlists.length === 0 ? (
@@ -1569,7 +1638,7 @@ export function SonoraApp() {
                                       createPlaylist('Favorites Mix', [track.key]);
                                       setPlaylistMenuTrackId(null);
                                     }}
-                                    className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-zinc-200 hover:bg-white/[0.06]"
+                                    className="w-full text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                                   >
                                     + Create &quot;Favorites Mix&quot;
                                   </button>
@@ -1581,10 +1650,10 @@ export function SonoraApp() {
                                         key={pl.id}
                                         type="button"
                                         onClick={() => toggleTrackInPlaylist(pl.id, track.key)}
-                                        className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs text-zinc-200 hover:bg-white/[0.06]"
+                                        className="w-full flex items-center justify-between gap-2 px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                                       >
                                         <span className="truncate">{pl.name}</span>
-                                        {inPl && <Check className="h-3.5 w-3.5 text-zinc-100 shrink-0" />}
+                                        {inPl && <Check className="h-3.5 w-3.5 text-[#f3efe6] shrink-0" aria-hidden="true" />}
                                       </button>
                                     );
                                   })
@@ -1601,9 +1670,9 @@ export function SonoraApp() {
                                 : removeTrack(track.id)
                             }
                             aria-label={activePlaylist ? 'Remove from playlist' : 'Remove track'}
-                            className="hidden sm:flex p-1.5 rounded-md text-zinc-600 hover:text-rose-400 transition-colors"
+                            className="hidden sm:flex min-h-[36px] min-w-[36px] md:min-h-0 md:min-w-0 md:p-1.5 items-center justify-center rounded-md text-[#9e978c] hover:text-rose-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -1614,24 +1683,23 @@ export function SonoraApp() {
             )}
           </div>
 
-          {/* Drag-and-drop overlay */}
+          {/* Drag-and-drop overlay (single glass surface allowed by R-10) */}
           {isDragging && (
-            <div className="pointer-events-none absolute inset-3 z-40 rounded-2xl border-2 border-dashed border-zinc-300/60 bg-zinc-950/85 backdrop-blur-md flex flex-col items-center justify-center text-center p-6">
-              <Upload className="h-9 w-9 text-zinc-100 mb-3" strokeWidth={1.5} />
-              <p className="font-[family-name:var(--font-display)] text-lg font-semibold text-zinc-50">
+            <div className="pointer-events-none absolute inset-3 z-40 rounded-lg border-2 border-dashed border-[#f3efe6]/50 bg-[#0e0e0d]/85 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6">
+              <Upload className="h-9 w-9 text-[#f3efe6] mb-3" strokeWidth={1.5} aria-hidden="true" />
+              <p className="font-[family-name:var(--font-display)] text-lg font-semibold text-[#f3efe6]">
                 Drop audio files or folders
               </p>
-              <p className="text-xs text-zinc-400 mt-1">
+              <p className="text-xs text-[#b8b1a6] mt-1">
                 FLAC, MP3, WAV, M4A, OGG and matching .lrc lyrics
               </p>
             </div>
           )}
 
-          {/* Subtle toast notification */}
           {toast && (
             <div
               role="status"
-              className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg bg-zinc-900/95 border border-white/[0.1] text-xs text-zinc-100 shadow-2xl backdrop-blur-md whitespace-nowrap max-w-[90%]"
+              className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-md bg-[#1a1916] border border-[rgba(243,239,230,0.14)] text-xs text-[#f3efe6] shadow-xl whitespace-nowrap max-w-[90%]"
             >
               <span className="truncate block">{toast}</span>
             </div>

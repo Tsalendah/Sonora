@@ -14,8 +14,15 @@ interface CoverArtProps {
 const SIZE_CLASSES: Record<NonNullable<CoverArtProps['size']>, string> = {
   xs: 'h-9 w-9 rounded-md',
   sm: 'h-10 w-10 rounded-md',
-  md: 'h-12 w-12 rounded-lg',
+  md: 'h-12 w-12 rounded-md',
   lg: 'h-16 w-16 rounded-lg',
+};
+
+const SIZE_PX: Record<NonNullable<CoverArtProps['size']>, number> = {
+  xs: 36,
+  sm: 40,
+  md: 48,
+  lg: 64,
 };
 
 const ICON_CLASSES: Record<NonNullable<CoverArtProps['size']>, string> = {
@@ -28,27 +35,30 @@ const ICON_CLASSES: Record<NonNullable<CoverArtProps['size']>, string> = {
 export function CoverArt({ src, alt, size = 'sm', className }: CoverArtProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const showImage = Boolean(src) && failedSrc !== src;
+  const px = SIZE_PX[size];
 
   return (
     <div
       className={cn(
-        'relative shrink-0 overflow-hidden bg-gradient-to-br from-zinc-800 via-zinc-900 to-zinc-950 border border-white/[0.06] flex items-center justify-center',
+        'relative shrink-0 overflow-hidden bg-[#1a1916] border border-[rgba(243,239,230,0.09)] flex items-center justify-center',
         SIZE_CLASSES[size],
         className
       )}
     >
       {showImage ? (
-        // Using standard <img> for local blob URLs and dynamic user cover art
+        // Local blob URLs and user-selected artwork cannot use Next.js image optimization.
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={src}
           alt={alt}
+          width={px}
+          height={px}
           referrerPolicy="no-referrer"
           onError={() => setFailedSrc(src ?? null)}
           className="h-full w-full object-cover"
         />
       ) : (
-        <Disc3 className={cn('text-zinc-600', ICON_CLASSES[size])} strokeWidth={1.5} />
+        <Disc3 className={cn('text-[#9e978c]', ICON_CLASSES[size])} strokeWidth={1.5} aria-hidden="true" />
       )}
     </div>
   );

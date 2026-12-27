@@ -53,7 +53,7 @@ export function parseFileNameFallback(fileName: string): { artist: string; title
   };
 }
 
-// ---------- Binary Metadata Parsers (ID3v2 & FLAC) ----------
+// Binary metadata parsers (ID3v2 and FLAC)
 
 interface ParsedTags {
   title?: string;
@@ -332,7 +332,7 @@ export function probeAudioDuration(url: string): Promise<number> {
   });
 }
 
-// ---------- LRC Lyrics Parser ----------
+// LRC lyrics parser
 
 const LRC_TIME_REGEX = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
 const LRC_OFFSET_REGEX = /^\[offset:([+-]?\d+)\]$/i;
@@ -378,7 +378,7 @@ export function parseLrc(raw: string): LyricLine[] {
   return result;
 }
 
-// ---------- Dominant Color Extraction via Canvas API ----------
+// Dominant color extraction via Canvas API
 
 export function extractDominantColor(imageUrl: string): Promise<DominantColor> {
   return new Promise((resolve) => {
@@ -433,10 +433,10 @@ export function extractDominantColor(imageUrl: string): Promise<DominantColor> {
         let g = Math.round(gSum / weightSum);
         let b = Math.round(bSum / weightSum);
 
-        // Keep accent pleasant on dark background (lift very dark hues slightly)
+        // Keep accent readable (>= 4.5:1) on dark matte chassis
         const peak = Math.max(r, g, b);
-        if (peak < 130 && peak > 0) {
-          const scale = 155 / peak;
+        if (peak < 160 && peak > 0) {
+          const scale = 180 / peak;
           r = Math.min(255, Math.round(r * scale));
           g = Math.min(255, Math.round(g * scale));
           b = Math.min(255, Math.round(b * scale));
@@ -452,7 +452,7 @@ export function extractDominantColor(imageUrl: string): Promise<DominantColor> {
   });
 }
 
-// ---------- M3U8 Exporter ----------
+// M3U8 exporter
 
 function sanitizeM3uField(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').trim();
@@ -485,7 +485,7 @@ export function exportPlaylistToM3U8(name: string, tracks: Track[]): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// ---------- Drag-and-Drop Recursive File/Folder Scanner ----------
+// Drag-and-drop recursive file/folder scanner
 
 interface FsEntry {
   isFile: boolean;

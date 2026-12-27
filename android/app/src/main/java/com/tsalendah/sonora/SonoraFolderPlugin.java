@@ -71,9 +71,33 @@ public class SonoraFolderPlugin extends Plugin {
 
     private static final ConcurrentHashMap<String, MediaEntry> MEDIA_MAP = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, File> COVER_MAP = new ConcurrentHashMap<>();
+    private static volatile SonoraFolderPlugin activeInstance;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private boolean askedNotificationPermission = false;
+
+    @Override
+    public void load() {
+        super.load();
+        activeInstance = this;
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        if (activeInstance == this) {
+            activeInstance = null;
+        }
+        executor.shutdownNow();
+        super.handleOnDestroy();
+    }
+
+    public static void dispatchPlaybackAction(String action) {
+        SonoraFolderPlugin plugin = activeInstance;
+        if (plugin == null) return;
+        JSObject data = new JSObject();
+        data.put("action", action);
+        plugin.notifyListeners("playbackAction", data);
+    }
 
     private static final class MediaEntry {
         final Uri uri;
@@ -300,10 +324,20 @@ public class SonoraFolderPlugin extends Plugin {
     @PluginMethod
     public void setPlaybackState(PluginCall call) {
         boolean isPlaying = Boolean.TRUE.equals(call.getBoolean("isPlaying", false));
+        boolean hasTrack = Boolean.TRUE.equals(call.getBoolean("hasTrack", isPlaying));
         String title = call.getString("title", "Sonora");
         String artist = call.getString("artist", "Playing local audio");
 
         Context ctx = getContext().getApplicationContext();
+        if (!hasTrack) {
+            try {
+                ctx.stopService(new Intent(ctx, SonoraPlaybackService.class));
+            } catch (Exception ignored) {
+            }
+            call.resolve();
+            return;
+        }
+
         if (isPlaying) {
             if (
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -327,13 +361,19 @@ public class SonoraFolderPlugin extends Plugin {
                 svc.setAction(SonoraPlaybackService.ACTION_UPDATE);
                 svc.putExtra(SonoraPlaybackService.EXTRA_TITLE, title);
                 svc.putExtra(SonoraPlaybackService.EXTRA_ARTIST, artist);
+                svc.putExtra(SonoraPlaybackService.EXTRA_IS_PLAYING, true);
                 ContextCompat.startForegroundService(ctx, svc);
             } catch (Exception ignored) {
                 // Background start restrictions on certain OEM skins should never crash playback.
             }
         } else {
             try {
-                ctx.stopService(new Intent(ctx, SonoraPlaybackService.class));
+                Intent svc = new Intent(ctx, SonoraPlaybackService.class);
+                svc.setAction(SonoraPlaybackService.ACTION_UPDATE);
+                svc.putExtra(SonoraPlaybackService.EXTRA_TITLE, title);
+                svc.putExtra(SonoraPlaybackService.EXTRA_ARTIST, artist);
+                svc.putExtra(SonoraPlaybackService.EXTRA_IS_PLAYING, false);
+                ctx.startService(svc);
             } catch (Exception ignored) {
             }
         }

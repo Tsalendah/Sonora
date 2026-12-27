@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 
 export interface NativeTrackItem {
   fileName: string;
@@ -22,11 +22,22 @@ export interface NativeFolderResult {
   lyrics: NativeLyricItem[];
 }
 
+export type NativePlaybackAction = 'pause' | 'toggle' | 'next' | 'prev';
+
 interface SonoraFolderPlugin {
   pickFolder(): Promise<NativeFolderResult>;
   restoreSavedFolders(): Promise<NativeFolderResult>;
   clearSavedFolders(): Promise<{ ok: boolean }>;
-  setPlaybackState(options: { isPlaying: boolean; title?: string; artist?: string }): Promise<void>;
+  setPlaybackState(options: {
+    isPlaying: boolean;
+    hasTrack?: boolean;
+    title?: string;
+    artist?: string;
+  }): Promise<void>;
+  addListener(
+    eventName: 'playbackAction',
+    listenerFunc: (data: { action: NativePlaybackAction }) => void
+  ): Promise<PluginListenerHandle>;
 }
 
 const SonoraFolder = registerPlugin<SonoraFolderPlugin>('SonoraFolder');
@@ -49,8 +60,20 @@ export function clearNativeFolders(): Promise<{ ok: boolean }> {
 
 export function setNativePlaybackState(options: {
   isPlaying: boolean;
+  hasTrack?: boolean;
   title?: string;
   artist?: string;
 }): Promise<void> {
   return SonoraFolder.setPlaybackState(options);
+}
+
+export async function onNativePlaybackAction(
+  handler: (action: NativePlaybackAction) => void
+): Promise<() => void> {
+  const handle = await SonoraFolder.addListener('playbackAction', (data) => {
+    if (data?.action) handler(data.action);
+  });
+  return () => {
+    void handle.remove();
+  };
 }

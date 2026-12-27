@@ -51,6 +51,7 @@ import {
 import {
   clearNativeFolders,
   isNativeAndroid,
+  onNativePlaybackAction,
   pickNativeFolder,
   restoreNativeFolders,
   setNativePlaybackState,
@@ -71,6 +72,7 @@ import type {
   VisualizerMode,
 } from '@/lib/types';
 import { CoverArt } from './CoverArt';
+import { NowPlayingSheet } from './NowPlayingSheet';
 import { PlayerBar } from './PlayerBar';
 import { RightPanel } from './RightPanel';
 import { Sidebar } from './Sidebar';
@@ -155,6 +157,12 @@ export function SonoraApp() {
     key: '',
     count: TRACK_PAGE_SIZE,
   });
+  const [isAndroidApp, setIsAndroidApp] = useState(false);
+  const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [sleepMode, setSleepMode] = useState<'off' | 'end-of-track' | 'timer'>('off');
+  const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
+  const [sleepRemainingSec, setSleepRemainingSec] = useState(0);
+  const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const dragCounterRef = useRef(0);
@@ -163,6 +171,18 @@ export function SonoraApp() {
   const playedInShuffleRef = useRef<Set<string>>(new Set());
   const importGenRef = useRef(0);
   const activeImportsRef = useRef(0);
+  const pendingResumeRef = useRef<{ trackKey: string; time: number } | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
+  const sleepBaseVolRef = useRef<number>(0.82);
+  const playbackHandlersRef = useRef<{
+    togglePlay: () => Promise<void>;
+    handleNext: () => Promise<void>;
+    handlePrev: () => Promise<void>;
+  }>({
+    togglePlay: async () => {},
+    handleNext: async () => {},
+    handlePrev: async () => {},
+  });
 
   useEffect(() => {
     tracksRef.current = tracks;
@@ -205,6 +225,17 @@ export function SonoraApp() {
       if (savedViz === 'bars' || savedViz === 'wave') {
         setVisualizerMode(savedViz);
       }
+      const savedLast = safeReadJson<{ trackKey?: unknown; time?: unknown } | null>(
+        STORAGE_KEYS.lastPlayback,
+        null
+      );
+      if (savedLast && typeof savedLast.trackKey === 'string' && typeof savedLast.time === 'number') {
+        pendingResumeRef.current = {
+          trackKey: savedLast.trackKey,
+          time: Math.max(0, savedLast.time),
+        };
+      }
+      setIsAndroidApp(isNativeAndroid());
       if (window.innerWidth < 1280) {
         setRightPanelOpen(false);
       }
@@ -280,17 +311,125 @@ export function SonoraApp() {
     if (!isNativeAndroid()) return;
     void setNativePlaybackState({
       isPlaying,
+      hasTrack: Boolean(currentTrack),
       title: currentTrack?.title,
       artist: currentTrack?.artist,
     }).catch(() => {});
-  }, [currentTrack?.artist, currentTrack?.id, currentTrack?.title, isPlaying]);
+  }, [currentTrack, isPlaying]);
 
   useEffect(() => {
     if (!isNativeAndroid()) return;
     return () => {
-      void setNativePlaybackState({ isPlaying: false }).catch(() => {});
+      void setNativePlaybackState({ isPlaying: false, hasTrack: false }).catch(() => {});
     };
   }, []);
+
+  // Listen to native headset disconnect (auto-pause) and notification controls
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let cleanup: (() => void) | null = null;
+    let cancelled = false;
+    void onNativePlaybackAction((action) => {
+      if (action === 'pause') {
+        const el = audioRef.current;
+        if (el && !el.paused) {
+          el.pause();
+          setIsPlaying(false);
+        }
+      } else if (action === 'toggle') {
+        void playbackHandlersRef.current.togglePlay();
+      } else if (action === 'next') {
+        void playbackHandlersRef.current.handleNext();
+      } else if (action === 'prev') {
+        void playbackHandlersRef.current.handlePrev();
+      }
+    }).then((fn) => {
+      if (cancelled) fn();
+      else cleanup = fn;
+    });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
+  }, []);
+
+  // Persist last playback position when app backgrounds or closes
+  const persistLastPlayback = useCallback(() => {
+    if (!hydratedRef.current || !currentTrack) return;
+    const t = audioRef.current?.currentTime ?? 0;
+    safeWriteJson(STORAGE_KEYS.lastPlayback, {
+      trackKey: currentTrack.key,
+      time: Number.isFinite(t) && t > 0 ? Math.floor(t) : 0,
+    });
+  }, [currentTrack]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) persistLastPlayback();
+    };
+    const onPageHide = () => persistLastPlayback();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [persistLastPlayback]);
+
+  // Restore last played track once matching tracks are loaded (without auto-playing)
+  useEffect(() => {
+    const pending = pendingResumeRef.current;
+    if (!pending || currentTrackId || tracks.length === 0) return;
+    const match = tracks.find((t) => t.key === pending.trackKey);
+    if (!match) return;
+    pendingResumeRef.current = null;
+    pendingSeekRef.current = pending.time > 0 ? pending.time : null;
+    queueMicrotask(() => {
+      setCurrentTrackId(match.id);
+      setDuration(match.duration || 0);
+      const el = audioRef.current;
+      if (el && el.src !== match.url) {
+        el.src = match.url;
+        el.load();
+      }
+    });
+  }, [tracks, currentTrackId]);
+
+  // Close sleep timer popover on outside click
+  useEffect(() => {
+    if (!sleepMenuOpen) return;
+    const handleClick = () => setSleepMenuOpen(false);
+    window.addEventListener('click', handleClick);
+    return () => window.removeEventListener('click', handleClick);
+  }, [sleepMenuOpen]);
+
+  // Sleep timer countdown with 5-second fade-out
+  useEffect(() => {
+    if (sleepMode !== 'timer' || !sleepEndsAt) return;
+    const tick = () => {
+      const remMs = sleepEndsAt - Date.now();
+      const remSec = Math.max(0, Math.ceil(remMs / 1000));
+      setSleepRemainingSec(remSec);
+      const el = audioRef.current;
+      if (el && remMs > 0 && remMs <= 5000 && !muted) {
+        el.volume = clamp(sleepBaseVolRef.current * (remMs / 5000), 0, 1);
+      }
+      if (remMs <= 0) {
+        if (el) {
+          el.pause();
+          el.volume = muted ? 0 : sleepBaseVolRef.current;
+        }
+        setIsPlaying(false);
+        setSleepMode('off');
+        setSleepEndsAt(null);
+        setSleepRemainingSec(0);
+        showToast('Sleep timer ended');
+      }
+    };
+    tick();
+    const timerId = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timerId);
+  }, [muted, showToast, sleepEndsAt, sleepMode]);
 
   // Extract dominant color whenever currentTrack cover changes
   useEffect(() => {
@@ -467,13 +606,29 @@ export function SonoraApp() {
   }, [activeQueueTracks, currentTrackId, handleSeek, playTrack]);
 
   const handleTrackEnded = useCallback(() => {
+    if (sleepMode === 'end-of-track') {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+      setIsPlaying(false);
+      setSleepMode('off');
+      setSleepEndsAt(null);
+      setSleepRemainingSec(0);
+      showToast('Sleep timer ended');
+      return;
+    }
     if (repeat === 'one' && audioRef.current) {
       audioRef.current.currentTime = 0;
       audioRef.current.play().catch(() => setIsPlaying(false));
       return;
     }
     void handleNext();
-  }, [handleNext, repeat]);
+  }, [handleNext, repeat, showToast, sleepMode]);
+
+  useEffect(() => {
+    playbackHandlersRef.current = { togglePlay, handleNext, handlePrev };
+  }, [togglePlay, handleNext, handlePrev]);
 
   // OS MediaSession integration
   useEffect(() => {
@@ -542,8 +697,16 @@ export function SonoraApp() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (sleepMenuOpen) {
+          setSleepMenuOpen(false);
+          return;
+        }
         if (playlistMenuTrackId) {
           setPlaylistMenuTrackId(null);
+          return;
+        }
+        if (nowPlayingOpen) {
+          setNowPlayingOpen(false);
           return;
         }
         if (mobileSidebarOpen) {
@@ -599,7 +762,7 @@ export function SonoraApp() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSeek, mobileSidebarOpen, playlistMenuTrackId, rightPanelOpen, togglePlay]);
+  }, [handleSeek, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, sleepMenuOpen, togglePlay]);
 
   // Import pipeline (files, folders, drag and drop, .lrc auto-pairing)
 
@@ -917,6 +1080,33 @@ export function SonoraApp() {
     };
   }, [ingestNativeFolderResult]);
 
+  const handleRescanFolders = useCallback(async () => {
+    if (!isNativeAndroid()) return;
+    const myGen = importGenRef.current;
+    activeImportsRef.current += 1;
+    setImporting(true);
+    try {
+      const result = await restoreNativeFolders();
+      if (importGenRef.current !== myGen) return;
+      const existingKeys = new Set(tracksRef.current.map((t) => t.key));
+      const addedCount = result.tracks.filter(
+        (item) => !existingKeys.has(makeTrackKey(item.fileName, item.size))
+      ).length;
+      if (addedCount === 0) {
+        showToast('Library is up to date');
+      } else {
+        ingestNativeFolderResult(result, false);
+      }
+    } catch {
+      if (importGenRef.current === myGen) {
+        showToast('Could not rescan saved folders');
+      }
+    } finally {
+      activeImportsRef.current = Math.max(0, activeImportsRef.current - 1);
+      if (activeImportsRef.current === 0) setImporting(false);
+    }
+  }, [ingestNativeFolderResult, showToast]);
+
   const handleLoadDemoTrack = useCallback(async () => {
     setPlaybackError(null);
     const existing = tracksRef.current.find((t) => t.isDemo);
@@ -1021,6 +1211,62 @@ export function SonoraApp() {
 
   // Playlist and track management
 
+  const playNext = (trackId: string) => {
+    const target = tracksRef.current.find((t) => t.id === trackId);
+    if (!target) return;
+    setQueueIds((prev) => {
+      const filtered = prev.filter((id) => id !== trackId);
+      if (!currentTrackId) return [trackId, ...filtered];
+      const idx = filtered.indexOf(currentTrackId);
+      if (idx < 0) return [trackId, ...filtered];
+      return [...filtered.slice(0, idx + 1), trackId, ...filtered.slice(idx + 1)];
+    });
+    showToast(`Playing "${target.title}" next`);
+  };
+
+  const addToQueue = (trackId: string) => {
+    const target = tracksRef.current.find((t) => t.id === trackId);
+    if (!target) return;
+    setQueueIds((prev) => (prev.includes(trackId) ? prev : [...prev, trackId]));
+    showToast(`Added "${target.title}" to queue`);
+  };
+
+  const startSleepTimer = useCallback(
+    (mode: 'off' | 'end-of-track' | number) => {
+      setSleepMenuOpen(false);
+      if (audioRef.current) {
+        audioRef.current.volume = muted ? 0 : volume;
+      }
+      if (mode === 'off') {
+        setSleepMode('off');
+        setSleepEndsAt(null);
+        setSleepRemainingSec(0);
+        showToast('Sleep timer off');
+        return;
+      }
+      if (mode === 'end-of-track') {
+        setSleepMode('end-of-track');
+        setSleepEndsAt(null);
+        setSleepRemainingSec(0);
+        showToast('Stopping at end of track');
+        return;
+      }
+      sleepBaseVolRef.current = volume;
+      setSleepMode('timer');
+      setSleepEndsAt(Date.now() + mode * 60_000);
+      setSleepRemainingSec(mode * 60);
+      showToast(`Sleep timer set for ${mode} min`);
+    },
+    [muted, showToast, volume]
+  );
+
+  const sleepLabel =
+    sleepMode === 'end-of-track'
+      ? 'End'
+      : sleepMode === 'timer' && sleepRemainingSec > 0
+        ? formatTime(sleepRemainingSec)
+        : null;
+
   const toggleFavorite = (trackKey: string) => {
     setFavoriteKeys((prev) =>
       prev.includes(trackKey) ? prev.filter((k) => k !== trackKey) : [...prev, trackKey]
@@ -1105,9 +1351,13 @@ export function SonoraApp() {
     setTracks([]);
     setQueueIds([]);
     setCurrentTrackId(null);
+    setNowPlayingOpen(false);
     setIsPlaying(false);
     setDuration(0);
     setPlaybackError(null);
+    pendingResumeRef.current = null;
+    pendingSeekRef.current = null;
+    safeWriteJson(STORAGE_KEYS.lastPlayback, null);
     if (isNativeAndroid()) void clearNativeFolders();
     showToast('Library cleared and object URLs released');
   };
@@ -1243,7 +1493,8 @@ export function SonoraApp() {
         ref={audioRef}
         preload="metadata"
         onLoadedMetadata={(e) => {
-          const d = e.currentTarget.duration;
+          const el = e.currentTarget;
+          const d = el.duration;
           if (Number.isFinite(d) && d > 0) {
             setDuration(d);
             if (currentTrackId) {
@@ -1251,13 +1502,20 @@ export function SonoraApp() {
                 prev.map((t) => (t.id === currentTrackId && !t.duration ? { ...t, duration: d } : t))
               );
             }
+            if (pendingSeekRef.current !== null) {
+              el.currentTime = clamp(pendingSeekRef.current, 0, d);
+              pendingSeekRef.current = null;
+            }
           }
         }}
         onPlay={() => {
           setPlaybackError(null);
           setIsPlaying(true);
         }}
-        onPause={() => setIsPlaying(false)}
+        onPause={() => {
+          setIsPlaying(false);
+          persistLastPlayback();
+        }}
         onEnded={handleTrackEnded}
         onError={() => {
           if (!currentTrack) return;
@@ -1312,6 +1570,8 @@ export function SonoraApp() {
           playlists={playlists}
           onImportFiles={() => fileInputRef.current?.click()}
           onImportFolder={() => void handleImportFolderClick()}
+          onRescanFolders={isAndroidApp ? () => void handleRescanFolders() : undefined}
+          importing={importing}
           onCreatePlaylist={createPlaylist}
           onDeletePlaylist={deletePlaylist}
           onExportPlaylist={exportPlaylist}
@@ -1829,6 +2089,27 @@ export function SonoraApp() {
                                 onClick={(e) => e.stopPropagation()}
                                 className="absolute right-0 top-10 md:top-8 z-40 w-48 rounded-md bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-1.5 space-y-0.5"
                               >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    playNext(track.id);
+                                    setPlaylistMenuTrackId(null);
+                                  }}
+                                  className="w-full text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                                >
+                                  Play Next
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    addToQueue(track.id);
+                                    setPlaylistMenuTrackId(null);
+                                  }}
+                                  className="w-full text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                                >
+                                  Add to Queue
+                                </button>
+                                <div className="my-1 h-px bg-[rgba(243,239,230,0.08)]" />
                                 <p className="px-2 py-1 text-[11px] font-medium text-[#9e978c]">
                                   Add to playlist
                                 </p>
@@ -1987,6 +2268,93 @@ export function SonoraApp() {
         }}
         onToggleVisualizer={() => setShowVisualizer((v) => !v)}
         onToggleRightPanel={() => setRightPanelOpen((o) => !o)}
+        onOpenNowPlaying={() => {
+          if (currentTrack) setNowPlayingOpen(true);
+        }}
+        sleepLabel={sleepLabel}
+        sleepMenuOpen={sleepMenuOpen}
+        onToggleSleepMenu={() => setSleepMenuOpen((o) => !o)}
+      />
+
+      {sleepMenuOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-label="Sleep timer"
+          className="fixed bottom-[124px] sm:bottom-[92px] right-3 sm:right-6 z-[60] w-48 rounded-md bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-1.5 space-y-0.5"
+        >
+          <p className="px-2.5 py-1 text-[11px] font-medium text-[#9e978c]">Sleep Timer</p>
+          {(
+            [
+              { label: 'Off', value: 'off' },
+              { label: '15 minutes', value: 15 },
+              { label: '30 minutes', value: 30 },
+              { label: '45 minutes', value: 45 },
+              { label: '60 minutes', value: 60 },
+              { label: 'End of track', value: 'end-of-track' },
+            ] as const
+          ).map((opt) => {
+            const active =
+              (opt.value === 'off' && sleepMode === 'off') ||
+              (opt.value === 'end-of-track' && sleepMode === 'end-of-track');
+            return (
+              <button
+                key={String(opt.value)}
+                type="button"
+                onClick={() => startSleepTimer(opt.value)}
+                className={cn(
+                  'w-full text-left min-h-[40px] sm:min-h-0 px-2.5 py-2 sm:py-1.5 rounded-sm text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                  active
+                    ? 'bg-[#24231f] text-[#f3efe6] font-medium'
+                    : 'text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f]'
+                )}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <NowPlayingSheet
+        open={nowPlayingOpen}
+        onClose={() => setNowPlayingOpen(false)}
+        currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        audioRef={audioRef}
+        duration={duration}
+        volume={volume}
+        muted={muted}
+        shuffle={shuffle}
+        repeat={repeat}
+        isFavorite={Boolean(currentTrack && favoriteSet.has(currentTrack.key))}
+        accent={accent}
+        sleepLabel={sleepLabel}
+        onTogglePlay={() => void togglePlay()}
+        onPrev={() => void handlePrev()}
+        onNext={() => void handleNext()}
+        onSeek={handleSeek}
+        onVolumeChange={(v) => {
+          setMuted(false);
+          setVolume(clamp(v, 0, 1));
+        }}
+        onToggleMute={() => setMuted((m) => !m)}
+        onToggleShuffle={() => {
+          playedInShuffleRef.current.clear();
+          setShuffle((s) => !s);
+        }}
+        onCycleRepeat={() =>
+          setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'))
+        }
+        onToggleFavorite={() => {
+          if (currentTrack) toggleFavorite(currentTrack.key);
+        }}
+        onOpenPanelTab={(tab) => {
+          setNowPlayingOpen(false);
+          setRightTab(tab);
+          setRightPanelOpen(true);
+        }}
+        onToggleSleepMenu={() => setSleepMenuOpen((o) => !o)}
       />
     </div>
   );

@@ -15,6 +15,7 @@ import {
   VolumeX,
   AudioWaveform,
   PanelRight,
+  Moon,
 } from 'lucide-react';
 import { useAudioTime } from '@/hooks/use-audio-time';
 import { formatTime } from '@/lib/constants';
@@ -46,6 +47,10 @@ interface PlayerBarProps {
   onToggleFavorite: () => void;
   onToggleVisualizer: () => void;
   onToggleRightPanel: () => void;
+  onOpenNowPlaying: () => void;
+  sleepLabel: string | null;
+  onToggleSleepMenu: () => void;
+  sleepMenuOpen: boolean;
 }
 
 export function PlayerBar({
@@ -72,6 +77,10 @@ export function PlayerBar({
   onToggleFavorite,
   onToggleVisualizer,
   onToggleRightPanel,
+  onOpenNowPlaying,
+  sleepLabel,
+  onToggleSleepMenu,
+  sleepMenuOpen,
 }: PlayerBarProps) {
   const rawTime = useAudioTime(audioRef, Boolean(currentTrack));
   const currentTime = currentTrack ? rawTime : 0;
@@ -105,26 +114,34 @@ export function PlayerBar({
       </div>
 
       <div className="h-[72px] sm:h-[84px] px-3 sm:px-5 grid grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,1fr)] items-center gap-2 sm:gap-4">
-        <div className="flex items-center gap-3 min-w-0">
-          <CoverArt src={currentTrack?.coverUrl} alt={currentTrack?.title ?? 'No track'} size="md" />
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-medium text-[#f3efe6] truncate leading-tight">
-              {currentTrack ? currentTrack.title : 'Nothing playing'}
-            </p>
-            <p className="text-xs text-[#b8b1a6] truncate mt-0.5 flex items-center gap-1.5">
-              <span className="truncate">
-                {currentTrack ? currentTrack.artist : 'Import local audio or load demo'}
-              </span>
-              {currentTrack && (
-                <>
-                  <span aria-hidden="true" className="text-[#9e978c] hidden sm:inline">·</span>
-                  <span className="font-mono text-[10px] text-[#9e978c] hidden sm:inline shrink-0">
-                    {currentTrack.format}
-                  </span>
-                </>
-              )}
-            </p>
-          </div>
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            disabled={!currentTrack}
+            onClick={onOpenNowPlaying}
+            aria-label={currentTrack ? `Open now playing for ${currentTrack.title}` : 'No track playing'}
+            className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-md disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+          >
+            <CoverArt src={currentTrack?.coverUrl} alt={currentTrack?.title ?? 'No track'} size="md" />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-[#f3efe6] truncate leading-tight">
+                {currentTrack ? currentTrack.title : 'Nothing playing'}
+              </p>
+              <p className="text-xs text-[#b8b1a6] truncate mt-0.5 flex items-center gap-1.5">
+                <span className="truncate">
+                  {currentTrack ? currentTrack.artist : 'Import local audio or load demo'}
+                </span>
+                {currentTrack && (
+                  <>
+                    <span aria-hidden="true" className="text-[#9e978c] hidden sm:inline">·</span>
+                    <span className="font-mono text-[10px] text-[#9e978c] hidden sm:inline shrink-0">
+                      {currentTrack.format}
+                    </span>
+                  </>
+                )}
+              </p>
+            </div>
+          </button>
           {currentTrack && (
             <button
               type="button"
@@ -254,7 +271,31 @@ export function PlayerBar({
           </div>
         </div>
 
-        <div className="hidden sm:flex items-center justify-end gap-1.5 min-w-0">
+        <div className="hidden sm:flex items-center justify-end gap-1 min-w-0">
+          <button
+            type="button"
+            aria-pressed={Boolean(sleepLabel)}
+            aria-expanded={sleepMenuOpen}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSleepMenu();
+            }}
+            aria-label={sleepLabel ? `Sleep timer: ${sleepLabel}` : 'Sleep timer'}
+            title="Sleep timer"
+            className={cn(
+              'flex items-center gap-1 px-2 py-2 rounded-md transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+              sleepLabel
+                ? 'bg-[#22211d] text-[#f3efe6]'
+                : 'text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18]'
+            )}
+            style={sleepLabel ? { color: accentCss } : undefined}
+          >
+            <Moon className="h-4 w-4" aria-hidden="true" />
+            {sleepLabel && (
+              <span className="font-mono text-[10px] tabular-nums">{sleepLabel}</span>
+            )}
+          </button>
+
           <button
             type="button"
             aria-pressed={showVisualizer}
@@ -370,6 +411,23 @@ export function PlayerBar({
           </button>
           <button
             type="button"
+            aria-pressed={Boolean(sleepLabel)}
+            aria-expanded={sleepMenuOpen}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSleepMenu();
+            }}
+            aria-label={sleepLabel ? `Sleep timer: ${sleepLabel}` : 'Sleep timer'}
+            className={cn(
+              'min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+              sleepLabel ? 'text-[#f3efe6]' : 'text-[#9e978c]'
+            )}
+            style={sleepLabel ? { color: accentCss } : undefined}
+          >
+            <Moon className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             aria-pressed={muted}
             onClick={onToggleMute}
             aria-label={muted ? 'Unmute' : 'Mute'}
@@ -377,23 +435,6 @@ export function PlayerBar({
           >
             <VolumeIcon className="h-4 w-4" aria-hidden="true" />
           </button>
-          <div className="relative w-14 mr-1 flex items-center h-6 shrink-0">
-            <div className="absolute inset-x-0 h-1 rounded-full bg-[#262521]" />
-            <div
-              className="absolute left-0 h-1 rounded-full bg-[#f3efe6]"
-              style={{ width: `${effectiveVolume * 100}%` }}
-            />
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={effectiveVolume}
-              onChange={(e) => onVolumeChange(parseFloat(e.target.value))}
-              aria-label="Volume"
-              className="sonora-range relative z-10 w-full"
-            />
-          </div>
         </div>
       </div>
     </footer>

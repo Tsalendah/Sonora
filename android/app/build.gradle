@@ -11,10 +11,12 @@ android {
     namespace = "com.tsalendah.sonora"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
+        def envVersionCode = System.getenv("SONORA_VERSION_CODE")
+        def envVersionName = System.getenv("SONORA_VERSION_NAME")
         applicationId "com.tsalendah.sonora"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode envVersionCode ? Integer.parseInt(envVersionCode) : 1
+        versionName envVersionName ? envVersionName : "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

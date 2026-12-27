@@ -12,6 +12,7 @@ import {
   Trash2,
   Download,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import type { NavView, Playlist } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -25,6 +26,8 @@ interface SidebarProps {
   playlists: Playlist[];
   onImportFiles: () => void;
   onImportFolder: () => void;
+  onRescanFolders?: () => void;
+  importing?: boolean;
   onCreatePlaylist: (name: string) => void;
   onDeletePlaylist: (id: string) => void;
   onExportPlaylist: (playlist: Playlist) => void;
@@ -42,6 +45,8 @@ export function Sidebar({
   playlists,
   onImportFiles,
   onImportFolder,
+  onRescanFolders,
+  importing,
   onCreatePlaylist,
   onDeletePlaylist,
   onExportPlaylist,
@@ -92,7 +97,7 @@ export function Sidebar({
         </button>
       </div>
 
-      <div className="px-4 pb-5 grid grid-cols-2 gap-2">
+      <div className={cn('px-4 grid grid-cols-2 gap-2', onRescanFolders ? 'pb-2' : 'pb-5')}>
         <button
           type="button"
           onClick={() => {
@@ -116,6 +121,22 @@ export function Sidebar({
           <span>Files</span>
         </button>
       </div>
+      {onRescanFolders && (
+        <div className="px-4 pb-4">
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => {
+              onRescanFolders();
+              onCloseMobile();
+            }}
+            className="w-full flex items-center justify-center gap-1.5 min-h-[44px] lg:min-h-[32px] px-3 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.1)] text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+          >
+            <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{importing ? 'Scanning...' : 'Rescan Folder'}</span>
+          </button>
+        </div>
+      )}
 
       <nav aria-label="Library navigation" className="px-3 space-y-0.5">
         <p className="px-3 pb-1 text-[11px] font-medium text-[#9e978c]">Library</p>

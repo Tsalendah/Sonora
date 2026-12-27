@@ -14,9 +14,11 @@ import {
   X,
   RefreshCw,
   ArrowUpCircle,
+  Languages,
 } from 'lucide-react';
+import { getCopy } from '@/lib/i18n';
 import type { AppUpdateInfo } from '@/lib/native-folder';
-import type { NavView, Playlist } from '@/lib/types';
+import type { Language, NavView, Playlist } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 interface SidebarProps {
@@ -39,6 +41,8 @@ interface SidebarProps {
   availableUpdate?: AppUpdateInfo | null;
   onCheckForUpdate?: () => void;
   onDownloadUpdate?: () => void;
+  language: Language;
+  onLanguageChange: (lang: Language) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -63,9 +67,12 @@ export function Sidebar({
   availableUpdate,
   onCheckForUpdate,
   onDownloadUpdate,
+  language,
+  onLanguageChange,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
+  const t = getCopy(language);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
 
@@ -79,10 +86,10 @@ export function Sidebar({
   };
 
   const navItems: Array<{ id: NavView; label: string; count: number; icon: typeof Library }> = [
-    { id: 'all', label: 'All Tracks', count: totalTracks, icon: Library },
-    { id: 'favorites', label: 'Favorites', count: favoriteCount, icon: Heart },
-    { id: 'recent', label: 'Recently Played', count: recentCount, icon: Clock },
-    { id: 'playlists', label: 'Playlists', count: playlists.length, icon: ListMusic },
+    { id: 'all', label: t.allTracks, count: totalTracks, icon: Library },
+    { id: 'favorites', label: t.favorites, count: favoriteCount, icon: Heart },
+    { id: 'recent', label: t.recent, count: recentCount, icon: Clock },
+    { id: 'playlists', label: t.playlists, count: playlists.length, icon: ListMusic },
   ];
 
   const handlePick = (view: NavView) => {
@@ -97,7 +104,7 @@ export function Sidebar({
           <span className="font-[family-name:var(--font-display)] text-xl font-semibold tracking-tight text-[#f3efe6] block leading-none">
             Sonora
           </span>
-          <span className="text-[11px] text-[#9e978c] block mt-1">Local Audio</span>
+          <span className="text-[11px] text-[#9e978c] block mt-1">{t.localAudio}</span>
         </div>
         <button
           type="button"
@@ -119,7 +126,7 @@ export function Sidebar({
           className="flex items-center justify-center gap-1.5 min-h-[44px] lg:min-h-[36px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#141412]"
         >
           <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Folder</span>
+          <span>{t.folder}</span>
         </button>
         <button
           type="button"
@@ -130,7 +137,7 @@ export function Sidebar({
           className="flex items-center justify-center gap-1.5 min-h-[44px] lg:min-h-[36px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-[#f3efe6] text-xs font-medium hover:bg-[#24231f] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
         >
           <FileAudio className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Files</span>
+          <span>{t.files}</span>
         </button>
       </div>
       {onRescanFolders && (
@@ -145,13 +152,13 @@ export function Sidebar({
             className="w-full flex items-center justify-center gap-1.5 min-h-[44px] lg:min-h-[32px] px-3 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.1)] text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
           >
             <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{importing ? 'Scanning...' : 'Rescan Folder'}</span>
+            <span>{importing ? t.scanning : t.rescanFolder}</span>
           </button>
         </div>
       )}
 
       <nav aria-label="Library navigation" className="px-3 space-y-0.5">
-        <p className="px-3 pb-1 text-[11px] font-medium text-[#9e978c]">Library</p>
+        <p className="px-3 pb-1 text-[11px] font-medium text-[#9e978c]">{t.library}</p>
         {navItems.map(({ id, label, count, icon: Icon }) => {
           const active = activeView === id;
           return (
@@ -181,7 +188,7 @@ export function Sidebar({
 
       <div className="flex-1 min-h-0 flex flex-col px-3">
         <div className="flex items-center justify-between px-2 mb-2">
-          <span className="text-[11px] font-medium text-[#9e978c]">Your Playlists</span>
+          <span className="text-[11px] font-medium text-[#9e978c]">{t.yourPlaylists}</span>
           <button
             type="button"
             onClick={() => setCreating((v) => !v)}
@@ -211,7 +218,7 @@ export function Sidebar({
                   setNewName('');
                 }
               }}
-              placeholder="Playlist name..."
+              placeholder={t.playlistNamePlaceholder}
               maxLength={48}
               className="w-full h-9 lg:h-8 px-2.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.16)] text-xs text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60"
             />
@@ -221,7 +228,7 @@ export function Sidebar({
         <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
           {playlists.length === 0 ? (
             <p className="px-2 py-3 text-xs text-[#9e978c] leading-relaxed">
-              No playlists yet. Use + to group tracks and export .m3u8 files.
+              {t.noPlaylistsHint}
             </p>
           ) : (
             playlists.map((pl) => {
@@ -279,10 +286,42 @@ export function Sidebar({
       </div>
 
       <div className="p-3 border-t border-[rgba(243,239,230,0.08)] space-y-2">
+        <div className="flex items-center justify-between gap-2 px-2">
+          <span className="flex items-center gap-2 text-xs text-[#b8b1a6] min-w-0">
+            <Languages className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t.languageLabel}</span>
+          </span>
+          <div
+            role="group"
+            aria-label={t.languageLabel}
+            className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.1)] shrink-0"
+          >
+            {(['id', 'en'] as const).map((code) => {
+              const active = language === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onLanguageChange(code)}
+                  className={cn(
+                    'min-h-[36px] lg:min-h-[26px] px-2.5 rounded-sm font-mono text-[11px] uppercase transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                    active
+                      ? 'bg-[#f3efe6] text-[#0e0e0d] font-medium'
+                      : 'text-[#b8b1a6] hover:text-[#f3efe6]'
+                  )}
+                >
+                  {code}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {availableUpdate?.hasUpdate && onDownloadUpdate && (
           <div className="rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] p-2.5 space-y-2">
             <p className="text-xs font-medium text-[#f3efe6] truncate">
-              Update v{availableUpdate.latestVersion} available
+              {t.updateAvailable(availableUpdate.latestVersion)}
             </p>
             <button
               type="button"
@@ -290,7 +329,7 @@ export function Sidebar({
               className="w-full flex items-center justify-center gap-1.5 min-h-[40px] lg:min-h-[32px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
             >
               <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Download APK</span>
+              <span>{t.downloadApk}</span>
             </button>
           </div>
         )}
@@ -305,7 +344,7 @@ export function Sidebar({
             <span className="flex items-center gap-2 min-w-0">
               <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">
-                {checkingUpdate ? 'Checking...' : 'Check for Update'}
+                {checkingUpdate ? t.checkingUpdate : t.checkForUpdate}
               </span>
             </span>
             {appVersion && (
@@ -323,7 +362,7 @@ export function Sidebar({
             className="w-full flex items-center justify-center gap-2 min-h-[44px] lg:min-h-[36px] px-3 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Clear Library</span>
+            <span>{t.clearLibrary}</span>
           </button>
         )}
       </div>

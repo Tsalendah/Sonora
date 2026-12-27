@@ -44,10 +44,11 @@ export interface EqState {
 
 export type NavView = 'all' | 'favorites' | 'recent' | 'playlists' | `playlist:${string}`;
 export type RightTab = 'lyrics' | 'equalizer' | 'queue';
-export type SortField = 'title' | 'artist' | 'album' | 'duration' | 'format' | 'addedAt';
+export type SortField = 'title' | 'artist' | 'album' | 'fileName' | 'duration' | 'format' | 'addedAt';
 export type SortDir = 'asc' | 'desc';
 export type RepeatMode = 'off' | 'all' | 'one';
 export type VisualizerMode = 'bars' | 'wave';
+export type Language = 'en' | 'id';
 
 export interface DominantColor {
   r: number;

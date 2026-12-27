@@ -3,17 +3,20 @@
 import { useEffect, useRef } from 'react';
 import { BarChart3, Activity, X } from 'lucide-react';
 import { audioEngine } from '@/lib/audio-engine';
-import type { DominantColor, VisualizerMode } from '@/lib/types';
+import { getCopy } from '@/lib/i18n';
+import type { DominantColor, Language, VisualizerMode } from '@/lib/types';
 
 interface VisualizerProps {
   isPlaying: boolean;
   mode: VisualizerMode;
   accent: DominantColor;
+  language: Language;
   onModeChange: (mode: VisualizerMode) => void;
   onClose: () => void;
 }
 
-export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: VisualizerProps) {
+export function Visualizer({ isPlaying, mode, accent, language, onModeChange, onClose }: VisualizerProps) {
+  const t = getCopy(language);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const peaksRef = useRef<number[]>([]);
 
@@ -200,7 +203,7 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
   return (
     <div className="relative px-4 sm:px-6 pt-3 pb-2 border-b border-[rgba(243,239,230,0.08)] bg-[#11110f]">
       <div className="flex items-center justify-between gap-3 mb-2">
-        <span className="text-xs font-medium text-[#b8b1a6]">Audio Spectrum</span>
+        <span className="text-xs font-medium text-[#b8b1a6]">{t.audioSpectrum}</span>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#181714] border border-[rgba(243,239,230,0.08)]">
             <button
@@ -214,7 +217,7 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
               }`}
             >
               <BarChart3 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Bars</span>
+              <span>{t.bars}</span>
             </button>
             <button
               type="button"
@@ -227,7 +230,7 @@ export function Visualizer({ isPlaying, mode, accent, onModeChange, onClose }: V
               }`}
             >
               <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Wave</span>
+              <span>{t.wave}</span>
             </button>
           </div>
           <button

@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { useAudioTime } from '@/hooks/use-audio-time';
 import { EQ_LABELS, EQ_PRESETS, formatDb, formatTime } from '@/lib/constants';
-import type { DominantColor, EqPresetId, EqState, RightTab, Track } from '@/lib/types';
+import { getCopy } from '@/lib/i18n';
+import type { DominantColor, EqPresetId, EqState, Language, RightTab, Track } from '@/lib/types';
 import { CoverArt } from './CoverArt';
 import { cn } from '@/lib/utils';
 
@@ -40,6 +41,7 @@ interface RightPanelProps {
   queue: Track[];
   onPlayTrack: (trackId: string) => void;
   onRemoveFromQueue: (trackId: string) => void;
+  language: Language;
 }
 
 export function RightPanel({
@@ -64,7 +66,9 @@ export function RightPanel({
   queue,
   onPlayTrack,
   onRemoveFromQueue,
+  language,
 }: RightPanelProps) {
+  const t = getCopy(language);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
   const currentTime = useAudioTime(
     audioRef,
@@ -122,9 +126,9 @@ export function RightPanel({
   }, [eq.bands, eq.bypass]);
 
   const tabs: Array<{ id: RightTab; label: string; icon: typeof FileText }> = [
-    { id: 'lyrics', label: 'Lyrics', icon: FileText },
-    { id: 'equalizer', label: 'Equalizer', icon: SlidersHorizontal },
-    { id: 'queue', label: 'Queue', icon: ListEnd },
+    { id: 'lyrics', label: t.lyrics, icon: FileText },
+    { id: 'equalizer', label: t.equalizer, icon: SlidersHorizontal },
+    { id: 'queue', label: t.queue, icon: ListEnd },
   ];
 
   if (!open) return null;
@@ -175,11 +179,11 @@ export function RightPanel({
             <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[rgba(243,239,230,0.06)]">
               <div className="min-w-0">
                 <p className="text-xs font-medium text-[#f3efe6] truncate">
-                  {currentTrack ? currentTrack.title : 'No Track Selected'}
+                  {currentTrack ? currentTrack.title : t.noTrackSelected}
                 </p>
                 <p className="text-[11px] text-[#9e978c] truncate">
                   {currentTrack?.lyricsFileName ??
-                    (currentTrack ? currentTrack.artist : 'Load .lrc or search online')}
+                    (currentTrack ? currentTrack.artist : t.loadOrSearchHint)}
                 </p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
@@ -191,7 +195,7 @@ export function RightPanel({
                   className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] px-2.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                 >
                   <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{fetchingLyrics ? 'Searching...' : 'Online'}</span>
+                  <span>{fetchingLyrics ? t.searching : t.online}</span>
                 </button>
                 <button
                   type="button"
@@ -244,7 +248,7 @@ export function RightPanel({
             ) : currentTrack?.plainLyrics ? (
               <div className="flex-1 overflow-y-auto px-4 py-6">
                 <p className="text-[11px] font-mono text-[#9e978c] mb-4">
-                  Plain lyrics (unsynced)
+                  {t.plainLyricsLabel}
                 </p>
                 <p className="whitespace-pre-line text-sm text-[#e3ddd2] leading-7">
                   {currentTrack.plainLyrics}
@@ -253,9 +257,9 @@ export function RightPanel({
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
                 <FileText className="h-8 w-8 text-[#9e978c] mb-3" strokeWidth={1.5} aria-hidden="true" />
-                <p className="text-sm font-medium text-[#f3efe6] mb-1">No lyrics loaded</p>
+                <p className="text-sm font-medium text-[#f3efe6] mb-1">{t.noLyricsLoaded}</p>
                 <p className="text-xs text-[#9e978c] max-w-[230px] leading-relaxed">
-                  Search online via LRCLIB or load a local .lrc file for synced lyrics.
+                  {t.noLyricsDesc}
                 </p>
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -265,7 +269,7 @@ export function RightPanel({
                     className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
                   >
                     <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{fetchingLyrics ? 'Searching...' : 'Search Online'}</span>
+                    <span>{fetchingLyrics ? t.searching : t.searchOnline}</span>
                   </button>
                   <button
                     type="button"
@@ -274,7 +278,7 @@ export function RightPanel({
                     className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                   >
                     <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Load .LRC</span>
+                    <span>{t.loadLrc}</span>
                   </button>
                 </div>
               </div>
@@ -286,7 +290,7 @@ export function RightPanel({
           <div className="p-4 space-y-5">
             <div className="space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[#f3efe6]">10-Band EQ</span>
+                <span className="text-xs font-medium text-[#f3efe6]">{t.tenBandEq}</span>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
@@ -295,7 +299,7 @@ export function RightPanel({
                     className="flex items-center gap-1 min-h-[36px] sm:min-h-[28px] px-2.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-[11px] text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                   >
                     <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                    <span>Reset</span>
+                    <span>{t.reset}</span>
                   </button>
                   <button
                     type="button"
@@ -309,7 +313,7 @@ export function RightPanel({
                     )}
                   >
                     <Power className="h-3 w-3" aria-hidden="true" />
-                    <span>{eq.bypass ? 'Bypassed' : 'Active'}</span>
+                    <span>{eq.bypass ? t.bypassed : t.active}</span>
                   </button>
                 </div>
               </div>
@@ -353,7 +357,7 @@ export function RightPanel({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
                 <label htmlFor="eq-preamp" className="text-[#b8b1a6]">
-                  Preamp
+                  {t.preamp}
                 </label>
                 <span className="font-mono tabular-nums text-[#f3efe6]">{formatDb(eq.preamp)} dB</span>
               </div>
@@ -438,7 +442,7 @@ export function RightPanel({
                 </div>
               </div>
               <p className="text-[11px] text-[#9e978c] pt-0.5">
-                Adjusting any band saves automatically to Custom in your browser.
+                {t.eqAutoSaveHint}
               </p>
             </div>
           </div>
@@ -448,7 +452,7 @@ export function RightPanel({
           <div className="p-3 space-y-4">
             {currentTrack && (
               <div className="space-y-1.5">
-                <p className="px-2 text-xs font-medium text-[#9e978c]">Now Playing</p>
+                <p className="px-2 text-xs font-medium text-[#9e978c]">{t.nowPlaying}</p>
                 <div
                   className="flex items-center gap-3 px-2 py-2 rounded-md bg-[#1a1916] border-l-2"
                   style={{ borderLeftColor: accentCss }}
@@ -457,7 +461,7 @@ export function RightPanel({
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-[#f3efe6] truncate">{currentTrack.title}</p>
                     <p className="text-xs text-[#b8b1a6] truncate">
-                      {currentTrack.artist} · {isPlaying ? 'Playing' : 'Paused'}
+                      {currentTrack.artist} · {isPlaying ? t.playing : t.paused}
                     </p>
                   </div>
                   <span className="font-mono text-xs tabular-nums text-[#b8b1a6] shrink-0">
@@ -469,7 +473,7 @@ export function RightPanel({
 
             <div className="space-y-1">
               <div className="flex items-center justify-between px-2">
-                <p className="text-xs font-medium text-[#9e978c]">Up Next</p>
+                <p className="text-xs font-medium text-[#9e978c]">{t.upNext}</p>
                 <span className="font-mono text-[11px] tabular-nums text-[#9e978c]">
                   {upNext.length}
                 </span>
@@ -477,9 +481,7 @@ export function RightPanel({
               {upNext.length === 0 ? (
                 <div className="px-2 py-8 text-center">
                   <p className="text-xs text-[#9e978c]">
-                    {currentTrack
-                      ? 'No other tracks queued.'
-                      : 'Queue is empty. Import or play a track to build your listening queue.'}
+                    {currentTrack ? t.noOtherQueued : t.queueEmpty}
                   </p>
                 </div>
               ) : (

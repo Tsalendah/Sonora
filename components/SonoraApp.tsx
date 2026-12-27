@@ -32,6 +32,7 @@ import {
   formatTime,
 } from '@/lib/constants';
 import { audioEngine } from '@/lib/audio-engine';
+import { getCopy } from '@/lib/i18n';
 import { fetchOnlineLyrics, getCachedLyrics, saveCachedLyrics } from '@/lib/lyrics';
 import {
   collectDroppedFiles,
@@ -52,6 +53,8 @@ import {
   clearNativeFolders,
   getNativeAppInfo,
   isNativeAndroid,
+  minimizeNativeApp,
+  onNativeBackButton,
   onNativeFolderImported,
   onNativeMetadataBatch,
   onNativePlaybackAction,
@@ -68,6 +71,7 @@ import type {
   DominantColor,
   EqPresetId,
   EqState,
+  Language,
   NavView,
   Playlist,
   RepeatMode,
@@ -113,15 +117,16 @@ function revokeTrackUrls(list: Track[]): void {
 const IMPORT_CONCURRENCY = 6;
 const TRACK_PAGE_SIZE = 80;
 
-const SORT_OPTIONS: Array<{ field: SortField; label: string; shortLabel: string }> = [
-  { field: 'title', label: 'Title', shortLabel: 'Title' },
-  { field: 'artist', label: 'Artist', shortLabel: 'Artist' },
-  { field: 'album', label: 'Album', shortLabel: 'Album' },
-  { field: 'duration', label: 'Duration', shortLabel: 'Time' },
-  { field: 'format', label: 'Format', shortLabel: 'Format' },
-  { field: 'addedAt', label: 'Date Added', shortLabel: 'Added' },
+const SORT_FIELDS_ORDER: SortField[] = [
+  'title',
+  'artist',
+  'album',
+  'fileName',
+  'duration',
+  'format',
+  'addedAt',
 ];
-const VALID_SORT_FIELDS = new Set<string>(SORT_OPTIONS.map((o) => o.field));
+const VALID_SORT_FIELDS = new Set<string>(SORT_FIELDS_ORDER);
 
 export function SonoraApp() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -160,6 +165,8 @@ export function SonoraApp() {
   const [sortField, setSortField] = useState<SortField>('title');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [language, setLanguage] = useState<Language>('id');
+  const t = getCopy(language);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [rightTab, setRightTab] = useState<RightTab>('lyrics');
   const [showVisualizer, setShowVisualizer] = useState(true);
@@ -197,6 +204,7 @@ export function SonoraApp() {
   const pendingResumeRef = useRef<{ trackKey: string; time: number } | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
   const sleepBaseVolRef = useRef<number>(0.82);
+  const backHandlerRef = useRef<() => void>(() => {});
   const playbackHandlersRef = useRef<{
     togglePlay: () => Promise<void>;
     handleNext: () => Promise<void>;
@@ -254,6 +262,10 @@ export function SonoraApp() {
       const savedViz = safeReadJson<VisualizerMode | null>(STORAGE_KEYS.visualizerMode, null);
       if (savedViz === 'bars' || savedViz === 'wave') {
         setVisualizerMode(savedViz);
+      }
+      const savedLang = safeReadJson<string | null>(STORAGE_KEYS.language, null);
+      if (savedLang === 'en' || savedLang === 'id') {
+        setLanguage(savedLang);
       }
       const savedSort = safeReadJson<{ field?: unknown; dir?: unknown } | null>(
         STORAGE_KEYS.sort,
@@ -341,6 +353,11 @@ export function SonoraApp() {
     if (!hydratedRef.current) return;
     safeWriteJson(STORAGE_KEYS.sort, { field: sortField, dir: sortDir });
   }, [sortField, sortDir]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    safeWriteJson(STORAGE_KEYS.language, language);
+  }, [language]);
 
   // Close sort popover on outside click
   useEffect(() => {
@@ -445,7 +462,69 @@ export function SonoraApp() {
     };
   }, []);
 
-  // Persist last playback position when app backgrounds or closes
+  // Layered Android hardware/gesture Back button handling
+  useEffect(() => {
+    backHandlerRef.current = () => {
+      if (sortMenuOpen) {
+        setSortMenuOpen(false);
+        return;
+      }
+      if (sleepMenuOpen) {
+        setSleepMenuOpen(false);
+        return;
+      }
+      if (playlistMenuTrackId) {
+        setPlaylistMenuTrackId(null);
+        return;
+      }
+      if (nowPlayingOpen) {
+        setNowPlayingOpen(false);
+        return;
+      }
+      if (mobileSidebarOpen) {
+        setMobileSidebarOpen(false);
+        return;
+      }
+      if (rightPanelOpen && window.innerWidth < 1280) {
+        setRightPanelOpen(false);
+        return;
+      }
+      if (searchQuery.trim().length > 0) {
+        setSearchQuery('');
+        return;
+      }
+      if (activeView !== 'all') {
+        setActiveView('all');
+        return;
+      }
+      void minimizeNativeApp().catch(() => {});
+    };
+  }, [
+    activeView,
+    mobileSidebarOpen,
+    nowPlayingOpen,
+    playlistMenuTrackId,
+    rightPanelOpen,
+    searchQuery,
+    sleepMenuOpen,
+    sortMenuOpen,
+  ]);
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let cleanup: (() => void) | null = null;
+    let cancelled = false;
+    void onNativeBackButton(() => {
+      backHandlerRef.current();
+    }).then((fn) => {
+      if (cancelled) fn();
+      else cleanup = fn;
+    });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
+  }, []);
   const persistLastPlayback = useCallback(() => {
     if (!hydratedRef.current || !currentTrack) return;
     const t = audioRef.current?.currentTime ?? 0;
@@ -726,8 +805,10 @@ export function SonoraApp() {
     playbackHandlersRef.current = { togglePlay, handleNext, handlePrev, handleSeek };
   }, [togglePlay, handleNext, handlePrev, handleSeek]);
 
-  // OS MediaSession integration
+  // OS MediaSession integration. On Android the native SonoraPlaybackService owns the
+  // MediaSession, so the web MediaSession is disabled there to avoid duplicate controls.
   useEffect(() => {
+    if (isNativeAndroid()) return;
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     if (!currentTrack) {
@@ -777,6 +858,7 @@ export function SonoraApp() {
   }, [currentTrack, handleNext, handlePrev, handleSeek, togglePlay]);
 
   useEffect(() => {
+    if (isNativeAndroid()) return;
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     try {
       navigator.mediaSession.playbackState = !currentTrack
@@ -1597,7 +1679,7 @@ export function SonoraApp() {
 
   const sleepLabel =
     sleepMode === 'end-of-track'
-      ? 'End'
+      ? t.sleepEndShort
       : sleepMode === 'timer' && sleepRemainingSec > 0
         ? formatTime(sleepRemainingSec)
         : null;
@@ -1732,7 +1814,8 @@ export function SonoraApp() {
           t.title.toLowerCase().includes(q) ||
           t.artist.toLowerCase().includes(q) ||
           t.album.toLowerCase().includes(q) ||
-          t.format.toLowerCase().includes(q)
+          t.format.toLowerCase().includes(q) ||
+          t.fileName.toLowerCase().includes(q)
       );
     }
 
@@ -1744,7 +1827,10 @@ export function SonoraApp() {
         } else if (sortField === 'addedAt') {
           cmp = (a.addedAt || 0) - (b.addedAt || 0);
         } else {
-          cmp = a[sortField].localeCompare(b[sortField]);
+          cmp = a[sortField].localeCompare(b[sortField], undefined, {
+            numeric: true,
+            sensitivity: 'base',
+          });
         }
         return sortDir === 'asc' ? cmp : -cmp;
       });
@@ -1762,11 +1848,11 @@ export function SonoraApp() {
     }
   };
 
-  const activeSortOption = SORT_OPTIONS.find((o) => o.field === sortField) ?? SORT_OPTIONS[0];
+  const activeSortLabels = t.sortFields[sortField] ?? t.sortFields.title;
   const ascHint =
-    sortField === 'duration' ? 'Shortest' : sortField === 'addedAt' ? 'Oldest' : 'A-Z';
+    sortField === 'duration' ? t.shortest : sortField === 'addedAt' ? t.oldest : 'A-Z';
   const descHint =
-    sortField === 'duration' ? 'Longest' : sortField === 'addedAt' ? 'Newest' : 'Z-A';
+    sortField === 'duration' ? t.longest : sortField === 'addedAt' ? t.newest : 'Z-A';
 
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) return <ArrowUpDown className="h-3 w-3 opacity-40" />;
@@ -1776,12 +1862,12 @@ export function SonoraApp() {
   const viewTitle = activePlaylist
     ? activePlaylist.name
     : activeView === 'favorites'
-      ? 'Favorites'
+      ? t.favorites
       : activeView === 'recent'
-        ? 'Recently Played'
+        ? t.recent
         : activeView === 'playlists'
-          ? 'Playlists'
-          : 'All Tracks';
+          ? t.playlists
+          : t.allTracks;
 
   const favoriteSet = useMemo(() => new Set(favoriteKeys), [favoriteKeys]);
   const favoriteLoadedCount = useMemo(
@@ -1927,6 +2013,8 @@ export function SonoraApp() {
           availableUpdate={availableUpdate}
           onCheckForUpdate={() => void handleCheckForUpdate()}
           onDownloadUpdate={handleDownloadUpdate}
+          language={language}
+          onLanguageChange={setLanguage}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
@@ -1949,7 +2037,7 @@ export function SonoraApp() {
                   className="lg:hidden min-h-[44px] px-2.5 -ml-2 flex items-center gap-1.5 rounded-md border border-[rgba(243,239,230,0.1)] bg-[#1c1b18] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                 >
                   <Menu className="h-4 w-4" aria-hidden="true" />
-                  <span>Menu</span>
+                  <span>{t.menu}</span>
                 </button>
                 <div className="min-w-0">
                   <h1 className="font-[family-name:var(--font-display)] text-lg sm:text-2xl font-semibold tracking-tight text-[#f3efe6] truncate leading-tight">
@@ -1958,8 +2046,8 @@ export function SonoraApp() {
                   <p className="text-xs text-[#b8b1a6] flex items-center gap-1.5 mt-0.5 truncate">
                     <span className="font-mono tabular-nums">
                       {activeView === 'playlists'
-                        ? `${playlists.length} ${playlists.length === 1 ? 'playlist' : 'playlists'}`
-                        : `${filteredTracks.length} ${filteredTracks.length === 1 ? 'track' : 'tracks'}`}
+                        ? t.playlistsCount(playlists.length)
+                        : t.tracksCount(filteredTracks.length)}
                     </span>
                     {activeView !== 'playlists' && totalDuration > 0 && (
                       <>
@@ -1970,7 +2058,7 @@ export function SonoraApp() {
                     {importing && (
                       <>
                         <span aria-hidden="true" className="text-[#9e978c]">·</span>
-                        <span className="text-[#f3efe6]">Scanning...</span>
+                        <span className="text-[#f3efe6]">{t.scanning}</span>
                       </>
                     )}
                   </p>
@@ -1985,7 +2073,7 @@ export function SonoraApp() {
                     className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Export .m3u8</span>
+                    <span className="hidden sm:inline">{t.exportM3u8}</span>
                   </button>
                 )}
 
@@ -2005,7 +2093,7 @@ export function SonoraApp() {
                       type="button"
                       aria-haspopup="menu"
                       aria-expanded={sortMenuOpen}
-                      aria-label="Sort tracks"
+                      aria-label={t.sortBy}
                       onClick={() => setSortMenuOpen((o) => !o)}
                       className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
@@ -2014,29 +2102,31 @@ export function SonoraApp() {
                       ) : (
                         <ArrowDown className="h-3.5 w-3.5 text-[#b8b1a6]" aria-hidden="true" />
                       )}
-                      <span className="hidden sm:inline">Sort: {activeSortOption.label}</span>
-                      <span className="sm:hidden">{activeSortOption.shortLabel}</span>
+                      <span className="hidden sm:inline">
+                        {t.sortPrefix}: {activeSortLabels.label}
+                      </span>
+                      <span className="sm:hidden">{activeSortLabels.shortLabel}</span>
                     </button>
 
                     {sortMenuOpen && (
                       <div
                         role="menu"
-                        aria-label="Sort tracks"
-                        className="absolute right-0 top-full mt-1.5 z-30 w-48 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] shadow-xl py-1"
+                        aria-label={t.sortBy}
+                        className="absolute right-0 top-full mt-1.5 z-30 w-52 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] shadow-xl py-1"
                       >
-                        <p className="px-3 py-1 text-[11px] font-medium text-[#9e978c]">Sort by</p>
-                        {SORT_OPTIONS.map((opt) => {
-                          const active = sortField === opt.field;
+                        <p className="px-3 py-1 text-[11px] font-medium text-[#9e978c]">{t.sortBy}</p>
+                        {SORT_FIELDS_ORDER.map((field) => {
+                          const active = sortField === field;
                           return (
                             <button
-                              key={opt.field}
+                              key={field}
                               type="button"
                               role="menuitemradio"
                               aria-checked={active}
                               onClick={() => {
-                                if (sortField !== opt.field) {
-                                  setSortField(opt.field);
-                                  setSortDir(opt.field === 'addedAt' ? 'desc' : 'asc');
+                                if (sortField !== field) {
+                                  setSortField(field);
+                                  setSortDir(field === 'addedAt' ? 'desc' : 'asc');
                                 }
                                 setSortMenuOpen(false);
                               }}
@@ -2047,7 +2137,7 @@ export function SonoraApp() {
                                   : 'text-[#b8b1a6] hover:bg-[#1c1b18] hover:text-[#f3efe6]'
                               )}
                             >
-                              <span>{opt.label}</span>
+                              <span>{t.sortFields[field].label}</span>
                               {active && (
                                 <Check
                                   className="h-3.5 w-3.5"
@@ -2078,7 +2168,7 @@ export function SonoraApp() {
                         >
                           <span className="flex items-center gap-2">
                             <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Ascending</span>
+                            <span>{t.ascending}</span>
                           </span>
                           <span className="flex items-center gap-1.5 text-[11px] text-[#9e978c]">
                             <span>{ascHint}</span>
@@ -2109,7 +2199,7 @@ export function SonoraApp() {
                         >
                           <span className="flex items-center gap-2">
                             <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Descending</span>
+                            <span>{t.descending}</span>
                           </span>
                           <span className="flex items-center gap-1.5 text-[11px] text-[#9e978c]">
                             <span>{descHint}</span>
@@ -2154,7 +2244,7 @@ export function SonoraApp() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search title, artist, album, or format..."
+                    placeholder={t.searchPlaceholder}
                     className="w-full min-h-[44px] sm:min-h-[36px] pl-9 pr-10 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.1)] text-sm text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60 transition-colors"
                   />
                   {searchQuery && (
@@ -2185,7 +2275,7 @@ export function SonoraApp() {
                             : 'text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18]'
                         )}
                       >
-                        {fmt === 'ALL' ? 'All' : fmt}
+                        {fmt === 'ALL' ? t.all : fmt}
                       </button>
                     );
                   })}
@@ -2213,7 +2303,7 @@ export function SonoraApp() {
                     }}
                     className="px-2.5 py-1 rounded-md bg-rose-200/15 hover:bg-rose-200/25 text-rose-100 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
                   >
-                    Skip Next
+                    {t.skipNext}
                   </button>
                 )}
                 <button
@@ -2221,7 +2311,7 @@ export function SonoraApp() {
                   onClick={() => setPlaybackError(null)}
                   className="px-2 py-1 rounded-md text-rose-200 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
                 >
-                  Dismiss
+                  {t.dismiss}
                 </button>
               </div>
             </div>
@@ -2233,6 +2323,7 @@ export function SonoraApp() {
                 isPlaying={isPlaying && !nowPlayingOpen}
                 mode={visualizerMode}
                 accent={accent}
+                language={language}
                 onModeChange={setVisualizerMode}
                 onClose={() => setShowVisualizer(false)}
               />
@@ -2260,7 +2351,7 @@ export function SonoraApp() {
                     type="text"
                     value={newPlaylistName}
                     onChange={(e) => setNewPlaylistName(e.target.value)}
-                    placeholder="New playlist name..."
+                    placeholder={t.newPlaylistPlaceholder}
                     maxLength={48}
                     className="flex-1 sm:max-w-xs min-h-[44px] sm:min-h-[36px] px-3 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] text-sm text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60"
                   />
@@ -2269,15 +2360,15 @@ export function SonoraApp() {
                     className="flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[36px] px-4 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Create Playlist</span>
+                    <span>{t.createPlaylist}</span>
                   </button>
                 </form>
 
                 {playlists.length === 0 ? (
                   <div className="py-16 text-center">
-                    <p className="text-sm text-[#f3efe6] font-medium mb-1">No playlists created yet</p>
+                    <p className="text-sm text-[#f3efe6] font-medium mb-1">{t.noPlaylistsYet}</p>
                     <p className="text-xs text-[#9e978c]">
-                      Create a playlist above, add local tracks from the table, and export standard .m3u8 files.
+                      {t.noPlaylistsDesc}
                     </p>
                   </div>
                 ) : (
@@ -2298,7 +2389,7 @@ export function SonoraApp() {
                           >
                             <h2 className="text-sm font-semibold text-[#f3efe6] truncate">{pl.name}</h2>
                             <p className="text-xs text-[#9e978c] font-mono tabular-nums mt-1">
-                              {pl.trackKeys.length} saved · {plLoadedTracks.length} loaded
+                              {pl.trackKeys.length} {t.saved} · {plLoadedTracks.length} {t.loaded}
                             </p>
                           </button>
                           <div className="flex items-center justify-between gap-2 pt-2 border-t border-[rgba(243,239,230,0.06)]">
@@ -2318,7 +2409,7 @@ export function SonoraApp() {
                               className="flex items-center gap-1.5 min-h-[40px] sm:min-h-0 text-xs font-medium text-[#f3efe6] hover:text-white rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                             >
                               <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                              <span>Play</span>
+                              <span>{t.play}</span>
                             </button>
                             <div className="flex items-center gap-1">
                               <button
@@ -2351,12 +2442,10 @@ export function SonoraApp() {
                   <Upload className="h-6 w-6 text-[#b8b1a6]" strokeWidth={1.5} aria-hidden="true" />
                 </div>
                 <h2 className="font-[family-name:var(--font-display)] text-lg font-semibold text-[#f3efe6] mb-1">
-                  {tracks.length === 0 ? 'Drop your music library here' : 'No matching tracks'}
+                  {tracks.length === 0 ? t.emptyTitle : t.emptyNoMatch}
                 </h2>
                 <p className="text-sm text-[#b8b1a6] max-w-md leading-relaxed mb-6">
-                  {tracks.length === 0
-                    ? 'Plays FLAC, MP3, WAV, M4A, and OGG directly in your browser. Folders with matching .lrc files pair automatically.'
-                    : 'Adjust your search query or format filter to see more tracks.'}
+                  {tracks.length === 0 ? t.emptyDesc : t.emptyNoMatchDesc}
                 </p>
                 {tracks.length === 0 && (
                   <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -2366,7 +2455,7 @@ export function SonoraApp() {
                       className="flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e0e0d]"
                     >
                       <FolderOpen className="h-4 w-4" aria-hidden="true" />
-                      <span>Import Folder</span>
+                      <span>{t.importFolder}</span>
                     </button>
                     <button
                       type="button"
@@ -2374,7 +2463,7 @@ export function SonoraApp() {
                       className="flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-4 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] text-[#f3efe6] text-xs font-medium hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
                       <FileAudio className="h-4 w-4" aria-hidden="true" />
-                      <span>Import Files</span>
+                      <span>{t.importFiles}</span>
                     </button>
                   </div>
                 )}
@@ -2388,7 +2477,7 @@ export function SonoraApp() {
                     onClick={() => handleSort('title')}
                     className="flex items-center gap-1.5 text-left hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
                   >
-                    <span>Title</span>
+                    <span>{t.colTitle}</span>
                     {renderSortIcon('title')}
                   </button>
                   <button
@@ -2396,7 +2485,7 @@ export function SonoraApp() {
                     onClick={() => handleSort('artist')}
                     className="flex items-center gap-1.5 text-left hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
                   >
-                    <span>Artist</span>
+                    <span>{t.colArtist}</span>
                     {renderSortIcon('artist')}
                   </button>
                   <button
@@ -2404,7 +2493,7 @@ export function SonoraApp() {
                     onClick={() => handleSort('album')}
                     className="flex items-center gap-1.5 text-left truncate hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
                   >
-                    <span className="truncate">Album</span>
+                    <span className="truncate">{t.colAlbum}</span>
                     {renderSortIcon('album')}
                   </button>
                   <button
@@ -2412,7 +2501,7 @@ export function SonoraApp() {
                     onClick={() => handleSort('format')}
                     className="flex items-center gap-1 text-left hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
                   >
-                    <span>Format</span>
+                    <span>{t.colFormat}</span>
                     {renderSortIcon('format')}
                   </button>
                   <button
@@ -2420,10 +2509,10 @@ export function SonoraApp() {
                     onClick={() => handleSort('duration')}
                     className="flex items-center justify-end gap-1 hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
                   >
-                    <span>Time</span>
+                    <span>{t.colTime}</span>
                     {renderSortIcon('duration')}
                   </button>
-                  <span className="text-right">Actions</span>
+                  <span className="text-right">{t.colActions}</span>
                 </div>
 
                 <div className="divide-y divide-[rgba(243,239,230,0.05)] mt-1">
@@ -2499,7 +2588,7 @@ export function SonoraApp() {
                             </p>
                             {track.lyrics && track.lyrics.length > 0 && (
                               <span className="hidden md:inline text-[10px] text-[#9e978c]">
-                                Synced lyrics
+                                {t.syncedLyricsTag}
                               </span>
                             )}
                           </div>
@@ -2565,7 +2654,7 @@ export function SonoraApp() {
                                   }}
                                   className="w-full text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                                 >
-                                  Play Next
+                                  {t.playNext}
                                 </button>
                                 <button
                                   type="button"
@@ -2575,11 +2664,11 @@ export function SonoraApp() {
                                   }}
                                   className="w-full text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                                 >
-                                  Add to Queue
+                                  {t.addToQueue}
                                 </button>
                                 <div className="my-1 h-px bg-[rgba(243,239,230,0.08)]" />
                                 <p className="px-2 py-1 text-[11px] font-medium text-[#9e978c]">
-                                  Add to playlist
+                                  {t.addToPlaylist}
                                 </p>
                                 {playlists.length === 0 ? (
                                   <button
@@ -2590,7 +2679,7 @@ export function SonoraApp() {
                                     }}
                                     className="w-full text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                                   >
-                                    + Create &quot;Favorites Mix&quot;
+                                    {t.createFavoritesMix}
                                   </button>
                                 ) : (
                                   playlists.map((pl) => {
@@ -2643,7 +2732,7 @@ export function SonoraApp() {
                       }
                       className="min-h-[44px] sm:min-h-[36px] px-4 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
-                      Show more ({filteredTracks.length - visibleCount} remaining)
+                      {t.showMore(filteredTracks.length - visibleCount)}
                     </button>
                   </div>
                 )}
@@ -2656,10 +2745,10 @@ export function SonoraApp() {
             <div className="pointer-events-none absolute inset-3 z-40 rounded-lg border-2 border-dashed border-[#f3efe6]/50 bg-[#0e0e0d]/85 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6">
               <Upload className="h-9 w-9 text-[#f3efe6] mb-3" strokeWidth={1.5} aria-hidden="true" />
               <p className="font-[family-name:var(--font-display)] text-lg font-semibold text-[#f3efe6]">
-                Drop audio files or folders
+                {t.dropTitle}
               </p>
               <p className="text-xs text-[#b8b1a6] mt-1">
-                FLAC, MP3, WAV, M4A, OGG and matching .lrc lyrics
+                {t.dropDesc}
               </p>
             </div>
           )}
@@ -2700,6 +2789,7 @@ export function SonoraApp() {
             void playTrackById(id, true);
           }}
           onRemoveFromQueue={(id) => setQueueIds((prev) => prev.filter((qid) => qid !== id))}
+          language={language}
         />
       </div>
 
@@ -2744,24 +2834,25 @@ export function SonoraApp() {
         sleepLabel={sleepLabel}
         sleepMenuOpen={sleepMenuOpen}
         onToggleSleepMenu={() => setSleepMenuOpen((o) => !o)}
+        language={language}
       />
 
       {sleepMenuOpen && (
         <div
           onClick={(e) => e.stopPropagation()}
           role="dialog"
-          aria-label="Sleep timer"
+          aria-label={t.sleepTimer}
           className="fixed bottom-[124px] sm:bottom-[92px] right-3 sm:right-6 z-[60] w-48 rounded-md bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-1.5 space-y-0.5"
         >
-          <p className="px-2.5 py-1 text-[11px] font-medium text-[#9e978c]">Sleep Timer</p>
+          <p className="px-2.5 py-1 text-[11px] font-medium text-[#9e978c]">{t.sleepTimer}</p>
           {(
             [
-              { label: 'Off', value: 'off' },
-              { label: '15 minutes', value: 15 },
-              { label: '30 minutes', value: 30 },
-              { label: '45 minutes', value: 45 },
-              { label: '60 minutes', value: 60 },
-              { label: 'End of track', value: 'end-of-track' },
+              { label: t.sleepOff, value: 'off' },
+              { label: t.sleepMinutes(15), value: 15 },
+              { label: t.sleepMinutes(30), value: 30 },
+              { label: t.sleepMinutes(45), value: 45 },
+              { label: t.sleepMinutes(60), value: 60 },
+              { label: t.sleepEndOfTrack, value: 'end-of-track' },
             ] as const
           ).map((opt) => {
             const active =
@@ -2825,6 +2916,7 @@ export function SonoraApp() {
           setRightPanelOpen(true);
         }}
         onToggleSleepMenu={() => setSleepMenuOpen((o) => !o)}
+        language={language}
       />
     </div>
   );

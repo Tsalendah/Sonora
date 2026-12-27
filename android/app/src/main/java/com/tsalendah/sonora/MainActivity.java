@@ -6,6 +6,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 
@@ -16,6 +17,15 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SonoraFolderPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (!SonoraFolderPlugin.dispatchBackButton()) {
+                    moveTaskToBack(true);
+                }
+            }
+        });
 
         if (getBridge() != null) {
             getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {

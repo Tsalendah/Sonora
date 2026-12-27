@@ -13,8 +13,6 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Icon;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
@@ -56,8 +54,6 @@ public class SonoraPlaybackService extends Service {
     private boolean noisyRegistered = false;
     private MediaSession mediaSession;
     private PowerManager.WakeLock wakeLock;
-    private AudioManager audioManager;
-    private AudioFocusRequest focusRequest;
     private String lastCoverPath;
     private Bitmap lastCoverBitmap;
     private boolean lastIsPlaying = false;
@@ -120,31 +116,11 @@ public class SonoraPlaybackService extends Service {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Sonora:Playback");
             wakeLock.setReferenceCounted(false);
         }
-
-        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        if (audioManager != null) {
-            AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build();
-            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attrs)
-                .setOnAudioFocusChangeListener(change -> {
-                    if (
-                        change == AudioManager.AUDIOFOCUS_LOSS ||
-                        change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                    ) {
-                        SonoraFolderPlugin.dispatchPlaybackAction("pause");
-                    }
-                })
-                .build();
-        }
     }
 
     @Override
     public void onDestroy() {
         releaseWakeLock();
-        abandonAudioFocus();
         if (noisyRegistered) {
             try {
                 unregisterReceiver(noisyReceiver);
@@ -168,7 +144,6 @@ public class SonoraPlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_STOP.equals(intent.getAction())) {
             releaseWakeLock();
-            abandonAudioFocus();
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return START_NOT_STICKY;
@@ -207,7 +182,6 @@ public class SonoraPlaybackService extends Service {
 
         if (isPlaying) {
             acquireWakeLock();
-            requestAudioFocus();
         } else {
             releaseWakeLock();
         }
@@ -341,7 +315,7 @@ public class SonoraPlaybackService extends Service {
             recycleCoverBitmap();
             return null;
         }
-        if (coverPath.equals(lastCoverPath) && lastCoverBitmap != null && !lastCoverBitmap.isRecycled()) {
+        if (coverPath.equals(lastCoverPath) && lastCoverBitmap != null) {
             return lastCoverBitmap;
         }
         recycleCoverBitmap();
@@ -360,13 +334,11 @@ public class SonoraPlaybackService extends Service {
     }
 
     private void recycleCoverBitmap() {
+        // Do NOT call Bitmap.recycle(): the notification and MediaSession may still
+        // reference this bitmap while SystemUI renders it. Dropping the reference lets
+        // GC reclaim the native memory safely.
         lastCoverPath = null;
-        if (lastCoverBitmap != null) {
-            if (!lastCoverBitmap.isRecycled()) {
-                lastCoverBitmap.recycle();
-            }
-            lastCoverBitmap = null;
-        }
+        lastCoverBitmap = null;
     }
 
     private void acquireWakeLock() {
@@ -382,24 +354,6 @@ public class SonoraPlaybackService extends Service {
         try {
             if (wakeLock != null && wakeLock.isHeld()) {
                 wakeLock.release();
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void requestAudioFocus() {
-        try {
-            if (audioManager != null && focusRequest != null) {
-                audioManager.requestAudioFocus(focusRequest);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void abandonAudioFocus() {
-        try {
-            if (audioManager != null && focusRequest != null) {
-                audioManager.abandonAudioFocusRequest(focusRequest);
             }
         } catch (Exception ignored) {
         }

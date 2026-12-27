@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import { useAudioTime } from '@/hooks/use-audio-time';
 import { formatTime } from '@/lib/constants';
-import type { DominantColor, RepeatMode, RightTab, Track } from '@/lib/types';
+import { getCopy } from '@/lib/i18n';
+import type { DominantColor, Language, RepeatMode, RightTab, Track } from '@/lib/types';
 import { CoverArt } from './CoverArt';
 import { cn } from '@/lib/utils';
 
@@ -49,6 +50,7 @@ interface NowPlayingSheetProps {
   onToggleFavorite: () => void;
   onOpenPanelTab: (tab: RightTab) => void;
   onToggleSleepMenu: () => void;
+  language: Language;
 }
 
 export function NowPlayingSheet({
@@ -76,7 +78,9 @@ export function NowPlayingSheet({
   onToggleFavorite,
   onOpenPanelTab,
   onToggleSleepMenu,
+  language,
 }: NowPlayingSheetProps) {
+  const t = getCopy(language);
   const rawTime = useAudioTime(audioRef, open && Boolean(currentTrack));
   const [scrubState, setScrubState] = useState<{ trackId: string; time: number } | null>(null);
   const isScrubbingRef = useRef(false);
@@ -121,7 +125,7 @@ export function NowPlayingSheet({
         </button>
 
         <div className="text-center min-w-0">
-          <p className="text-xs font-medium text-[#f3efe6] leading-tight">Now Playing</p>
+          <p className="text-xs font-medium text-[#f3efe6] leading-tight">{t.nowPlaying}</p>
           <p className="font-mono text-[10px] text-[#9e978c] mt-0.5">{currentTrack.format}</p>
         </div>
 
@@ -209,7 +213,7 @@ export function NowPlayingSheet({
               onPointerUp={commitScrub}
               onPointerCancel={commitScrub}
               aria-label="Seek track position"
-              className="sonora-range relative z-10 w-full"
+              className="sonora-range relative z-10 w-full touch-none"
             />
           </div>
           <div className="flex items-center justify-between font-mono text-xs tabular-nums text-[#b8b1a6]">
@@ -330,7 +334,7 @@ export function NowPlayingSheet({
             style={sleepLabel ? { color: accentCss } : undefined}
           >
             <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="font-mono tabular-nums">{sleepLabel ?? 'Timer'}</span>
+            <span className="font-mono tabular-nums">{sleepLabel ?? t.timer}</span>
           </button>
         </div>
       </div>

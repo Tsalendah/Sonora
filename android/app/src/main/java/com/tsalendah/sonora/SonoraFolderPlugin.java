@@ -133,6 +133,22 @@ public class SonoraFolderPlugin extends Plugin {
         plugin.notifyListeners("playbackAction", data);
     }
 
+    public static boolean dispatchBackButton() {
+        SonoraFolderPlugin plugin = activeInstance;
+        if (plugin == null || !plugin.hasListeners("backButton")) return false;
+        plugin.notifyListeners("backButton", new JSObject());
+        return true;
+    }
+
+    @PluginMethod
+    public void minimizeApp(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.moveTaskToBack(true));
+        }
+        call.resolve();
+    }
+
     public static void repostLastPlaybackState(Context ctx) {
         Intent saved = lastPlaybackIntent;
         if (saved == null || ctx == null) return;
@@ -443,6 +459,7 @@ public class SonoraFolderPlugin extends Plugin {
             .apply();
         MEDIA_MAP.clear();
         COVER_MAP.clear();
+        lastPlaybackIntent = null;
 
         synchronized (cacheLock) {
             File coverDir = new File(ctx.getCacheDir(), COVER_DIR_NAME);

@@ -19,7 +19,8 @@ import {
 } from 'lucide-react';
 import { useAudioTime } from '@/hooks/use-audio-time';
 import { formatTime } from '@/lib/constants';
-import type { DominantColor, RepeatMode, Track } from '@/lib/types';
+import { getCopy } from '@/lib/i18n';
+import type { DominantColor, Language, RepeatMode, Track } from '@/lib/types';
 import { CoverArt } from './CoverArt';
 import { cn } from '@/lib/utils';
 
@@ -51,6 +52,7 @@ interface PlayerBarProps {
   sleepLabel: string | null;
   onToggleSleepMenu: () => void;
   sleepMenuOpen: boolean;
+  language: Language;
 }
 
 export function PlayerBar({
@@ -81,7 +83,9 @@ export function PlayerBar({
   sleepLabel,
   onToggleSleepMenu,
   sleepMenuOpen,
+  language,
 }: PlayerBarProps) {
+  const t = getCopy(language);
   const rawTime = useAudioTime(audioRef, Boolean(currentTrack));
   const [scrubState, setScrubState] = useState<{ trackId: string; time: number } | null>(null);
   const isScrubbingRef = useRef(false);
@@ -141,7 +145,7 @@ export function PlayerBar({
           onPointerCancel={commitScrub}
           disabled={!currentTrack}
           aria-label="Seek track position"
-          className="absolute -inset-y-5 inset-x-0 w-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+          className="absolute -inset-y-5 inset-x-0 w-full opacity-0 cursor-pointer disabled:cursor-not-allowed touch-none"
         />
       </div>
 
@@ -157,11 +161,11 @@ export function PlayerBar({
             <CoverArt src={currentTrack?.coverUrl} alt={currentTrack?.title ?? 'No track'} size="md" />
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-[#f3efe6] truncate leading-tight">
-                {currentTrack ? currentTrack.title : 'Nothing playing'}
+                {currentTrack ? currentTrack.title : t.nothingPlaying}
               </p>
               <p className="text-xs text-[#b8b1a6] truncate mt-0.5 flex items-center gap-1.5">
                 <span className="truncate">
-                  {currentTrack ? currentTrack.artist : 'Import local audio'}
+                  {currentTrack ? currentTrack.artist : t.importLocalAudio}
                 </span>
                 {currentTrack && (
                   <>
@@ -309,7 +313,7 @@ export function PlayerBar({
                 onPointerCancel={commitScrub}
                 disabled={!currentTrack}
                 aria-label="Seek track position"
-                className="sonora-range relative z-10 w-full"
+                className="sonora-range relative z-10 w-full touch-none"
               />
             </div>
             <span className="font-mono text-[11px] tabular-nums text-[#b8b1a6] w-9 shrink-0">

@@ -66,9 +66,14 @@ interface SonoraFolderPlugin {
   getAppInfo(): Promise<NativeAppInfo>;
   checkForUpdate(): Promise<AppUpdateInfo>;
   openExternalUrl(options: { url: string }): Promise<{ ok: boolean }>;
+  minimizeApp(): Promise<void>;
   addListener(
     eventName: 'playbackAction',
     listenerFunc: (data: { action: NativePlaybackAction; positionMs?: number }) => void
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'backButton',
+    listenerFunc: () => void
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'metadataBatch',
@@ -121,6 +126,19 @@ export function checkNativeAppUpdate(): Promise<AppUpdateInfo> {
 
 export function openNativeExternalUrl(url: string): Promise<{ ok: boolean }> {
   return SonoraFolder.openExternalUrl({ url });
+}
+
+export function minimizeNativeApp(): Promise<void> {
+  return SonoraFolder.minimizeApp();
+}
+
+export async function onNativeBackButton(handler: () => void): Promise<() => void> {
+  const handle = await SonoraFolder.addListener('backButton', () => {
+    handler();
+  });
+  return () => {
+    void handle.remove();
+  };
 }
 
 export async function onNativePlaybackAction(

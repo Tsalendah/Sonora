@@ -7,3 +7,5 @@ coverage/
 *.tsbuildinfo
 .env*
 dist-electron/
+*.jks
+*.keystore

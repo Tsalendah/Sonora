@@ -18,7 +18,9 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import java.io.File;
@@ -41,6 +43,9 @@ public class SonoraPlaybackService extends Service {
     private static final String CHANNEL_ID = "sonora_playback";
     private static final int NOTIFICATION_ID = 1001;
     private static final long WAKELOCK_TIMEOUT_MS = 4L * 60L * 60L * 1000L;
+    private static final long DETACH_DELAY_MS = 30L * 1000L;
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static volatile SonoraPlaybackService activeService;
 
     private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
         @Override
@@ -58,10 +63,37 @@ public class SonoraPlaybackService extends Service {
     private Bitmap lastCoverBitmap;
     private boolean lastIsPlaying = false;
     private long lastPositionMs = 0L;
+    private String lastTrackKey;
+    private long lastDurationMs = 0L;
+    private boolean isForeground = false;
+
+    private final Runnable detachForegroundRunnable = () -> {
+        if (!lastIsPlaying && isForeground) {
+            try {
+                stopForeground(STOP_FOREGROUND_DETACH);
+            } catch (Exception ignored) {
+            }
+            isForeground = false;
+        }
+    };
+
+    public static boolean updateIfRunning(Intent intent) {
+        SonoraPlaybackService svc = activeService;
+        if (svc == null || intent == null) return false;
+        Intent copy = new Intent(intent);
+        MAIN_HANDLER.post(() -> {
+            SonoraPlaybackService current = activeService;
+            if (current != null && current == svc) {
+                current.handleUpdate(copy);
+            }
+        });
+        return true;
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
+        activeService = this;
         ensureChannel();
 
         try {
@@ -120,6 +152,11 @@ public class SonoraPlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        MAIN_HANDLER.removeCallbacks(detachForegroundRunnable);
+        if (activeService == this) {
+            activeService = null;
+        }
+        isForeground = false;
         releaseWakeLock();
         if (noisyRegistered) {
             try {
@@ -143,8 +180,10 @@ public class SonoraPlaybackService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_STOP.equals(intent.getAction())) {
+            MAIN_HANDLER.removeCallbacks(detachForegroundRunnable);
             releaseWakeLock();
             stopForeground(STOP_FOREGROUND_REMOVE);
+            isForeground = false;
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -163,6 +202,11 @@ public class SonoraPlaybackService extends Service {
             return START_NOT_STICKY;
         }
 
+        handleUpdate(intent);
+        return START_NOT_STICKY;
+    }
+
+    private void handleUpdate(Intent intent) {
         String title = intent.getStringExtra(EXTRA_TITLE);
         String artist = intent.getStringExtra(EXTRA_ARTIST);
         String album = intent.getStringExtra(EXTRA_ALBUM);
@@ -178,9 +222,22 @@ public class SonoraPlaybackService extends Service {
             artist = isPlaying ? "Playing local audio" : "Paused";
         }
 
+        String trackKey = title + "\n" + artist;
+        long effectiveDurationMs = durationMs;
+        if (effectiveDurationMs > 0) {
+            lastTrackKey = trackKey;
+            lastDurationMs = effectiveDurationMs;
+        } else if (trackKey.equals(lastTrackKey) && lastDurationMs > 0) {
+            effectiveDurationMs = lastDurationMs;
+        } else {
+            lastTrackKey = trackKey;
+            lastDurationMs = 0L;
+        }
+
         Bitmap coverBitmap = loadCoverBitmap(coverPath);
 
         if (isPlaying) {
+            MAIN_HANDLER.removeCallbacks(detachForegroundRunnable);
             acquireWakeLock();
         } else {
             releaseWakeLock();
@@ -194,8 +251,8 @@ public class SonoraPlaybackService extends Service {
             if (album != null && !album.trim().isEmpty()) {
                 metaBuilder.putString(MediaMetadata.METADATA_KEY_ALBUM, album.trim());
             }
-            if (durationMs > 0) {
-                metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs);
+            if (effectiveDurationMs > 0) {
+                metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, effectiveDurationMs);
             }
             if (coverBitmap != null) {
                 metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, coverBitmap);
@@ -216,6 +273,7 @@ public class SonoraPlaybackService extends Service {
         PendingIntent prevIntent = serviceActionIntent(ACTION_PREV, 1);
         PendingIntent toggleIntent = serviceActionIntent(ACTION_TOGGLE, 2);
         PendingIntent nextIntent = serviceActionIntent(ACTION_NEXT, 3);
+        PendingIntent deleteIntent = serviceActionIntent(ACTION_STOP, 4);
 
         Notification.Builder builder = new Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_sonora)
@@ -226,6 +284,7 @@ public class SonoraPlaybackService extends Service {
             .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(contentIntent)
+            .setDeleteIntent(deleteIntent)
             .addAction(
                 new Notification.Action.Builder(
                     Icon.createWithResource(this, android.R.drawable.ic_media_previous),
@@ -266,26 +325,38 @@ public class SonoraPlaybackService extends Service {
         }
 
         Notification notification = builder.build();
+        NotificationManager manager = getSystemService(NotificationManager.class);
 
         if (isPlaying) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                );
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
+            if (!isForeground) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                        );
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification);
+                    }
+                    isForeground = true;
+                } catch (Exception ignored) {
+                    if (manager != null) {
+                        manager.notify(NOTIFICATION_ID, notification);
+                    }
+                }
+            } else if (manager != null) {
+                manager.notify(NOTIFICATION_ID, notification);
             }
         } else {
-            stopForeground(STOP_FOREGROUND_DETACH);
-            NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {
                 manager.notify(NOTIFICATION_ID, notification);
             }
+            if (isForeground) {
+                MAIN_HANDLER.removeCallbacks(detachForegroundRunnable);
+                MAIN_HANDLER.postDelayed(detachForegroundRunnable, DETACH_DELAY_MS);
+            }
         }
-
-        return START_NOT_STICKY;
     }
 
     private void updateSessionPlaybackState(boolean isPlaying, long positionMs) {
@@ -343,7 +414,7 @@ public class SonoraPlaybackService extends Service {
 
     private void acquireWakeLock() {
         try {
-            if (wakeLock != null && !wakeLock.isHeld()) {
+            if (wakeLock != null) {
                 wakeLock.acquire(WAKELOCK_TIMEOUT_MS);
             }
         } catch (Exception ignored) {

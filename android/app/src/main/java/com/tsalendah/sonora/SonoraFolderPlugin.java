@@ -272,6 +272,9 @@ public class SonoraFolderPlugin extends Plugin {
         if (saved == null || ctx == null) return;
         Context appCtx = ctx.getApplicationContext();
         Intent svc = new Intent(saved);
+        if (SonoraPlaybackService.updateIfRunning(svc)) {
+            return;
+        }
         boolean isPlaying = svc.getBooleanExtra(SonoraPlaybackService.EXTRA_IS_PLAYING, false);
         try {
             if (isPlaying) {
@@ -280,6 +283,10 @@ public class SonoraFolderPlugin extends Plugin {
                 appCtx.startService(svc);
             }
         } catch (Exception ignored) {
+            try {
+                appCtx.startService(svc);
+            } catch (Exception alsoIgnored) {
+            }
         }
     }
 
@@ -664,11 +671,22 @@ public class SonoraFolderPlugin extends Plugin {
                     );
                 }
             }
+        }
 
+        if (SonoraPlaybackService.updateIfRunning(svc)) {
+            call.resolve();
+            return;
+        }
+
+        if (isPlaying) {
             try {
                 ContextCompat.startForegroundService(ctx, svc);
             } catch (Exception ignored) {
                 // Background start restrictions on certain OEM skins should never crash playback.
+                try {
+                    ctx.startService(svc);
+                } catch (Exception alsoIgnored) {
+                }
             }
         } else {
             try {
@@ -1337,7 +1355,9 @@ public class SonoraFolderPlugin extends Plugin {
             String album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM);
             String durationStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
             String bitrateStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE);
-            String sampleRateStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE);
+            String sampleRateStr = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                ? mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)
+                : null;
 
             if (title != null && !title.trim().isEmpty()) {
                 String val = title.trim();

@@ -223,6 +223,7 @@ export function SonoraApp() {
   const activeImportsRef = useRef(0);
   const pendingResumeRef = useRef<{ trackKey: string; time: number } | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
+  const switchingTrackRef = useRef(false);
   const sleepBaseVolRef = useRef<number>(0.82);
   const volumeRef = useRef<number>(0.82);
   const mutedRef = useRef<boolean>(false);
@@ -472,7 +473,7 @@ export function SonoraApp() {
   );
 
   const syncNativePlayback = useCallback(
-    (overridePosSec?: number, overrideDurSec?: number) => {
+    (overridePosSec?: number, overrideDurSec?: number, overrideIsPlaying?: boolean) => {
       if (!isNativeAndroid()) return;
       const el = audioRef.current;
       const effectiveDur =
@@ -490,7 +491,7 @@ export function SonoraApp() {
             ? (el?.currentTime ?? 0)
             : 0;
       void setNativePlaybackState({
-        isPlaying,
+        isPlaying: overrideIsPlaying ?? isPlaying,
         hasTrack: Boolean(currentTrack),
         title: currentTrack?.title,
         artist: currentTrack?.artist,
@@ -628,6 +629,7 @@ export function SonoraApp() {
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) persistLastPlayback();
+      syncNativePlayback();
     };
     const onPageHide = () => persistLastPlayback();
     document.addEventListener('visibilitychange', onVisibility);
@@ -636,7 +638,7 @@ export function SonoraApp() {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, [persistLastPlayback]);
+  }, [persistLastPlayback, syncNativePlayback]);
 
   // Restore last played track once matching tracks are loaded (without auto-playing)
   useEffect(() => {
@@ -732,6 +734,9 @@ export function SonoraApp() {
       setPlaybackError(null);
       setRecentKeys((prev) => [track.key, ...prev.filter((k) => k !== track.key)].slice(0, 50));
 
+      if (autoPlay) {
+        switchingTrackRef.current = true;
+      }
       if (el.src !== track.url) {
         el.src = track.url;
         el.load();
@@ -741,12 +746,14 @@ export function SonoraApp() {
       el.volume = muted ? 0 : isNativeAndroid() ? 1 : volume;
 
       if (autoPlay) {
-        await ensureAudioReady();
         try {
+          await ensureAudioReady();
           await el.play();
           setIsPlaying(true);
         } catch {
           setIsPlaying(false);
+        } finally {
+          switchingTrackRef.current = false;
         }
       }
     },
@@ -2093,13 +2100,20 @@ export function SonoraApp() {
               el.currentTime = clamp(pendingSeekRef.current, 0, d);
               pendingSeekRef.current = null;
             }
+            syncNativePlayback(el.currentTime, d);
           }
         }}
         onPlay={() => {
           setPlaybackError(null);
           setIsPlaying(true);
         }}
-        onPause={() => {
+        onPlaying={(e) => {
+          setPlaybackError(null);
+          setIsPlaying(true);
+          syncNativePlayback(e.currentTarget.currentTime, undefined, true);
+        }}
+        onPause={(e) => {
+          if (switchingTrackRef.current || e.currentTarget.ended) return;
           setIsPlaying(false);
           persistLastPlayback();
         }}

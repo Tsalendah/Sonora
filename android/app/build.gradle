@@ -36,9 +36,10 @@ android {
         }
     }
     def isCi = System.getenv("CI") == "true"
-    def hasReleaseKeystore = System.getenv("SONORA_KEYSTORE_PATH") != null && !System.getenv("SONORA_KEYSTORE_PATH").isEmpty()
+    def releaseKeystorePath = System.getenv("SONORA_KEYSTORE_PATH")
+    def hasReleaseKeystore = releaseKeystorePath != null && !releaseKeystorePath.isEmpty()
     if (isCi && !hasReleaseKeystore) {
-        throw new GradleException("SONORA_KEYSTORE_PATH is not set: refusing to build a release APK that would silently use an incompatible debug key and break user upgrades.")
+        throw new GradleException("Release keystore is not configured: set SONORA_KEYSTORE_BASE64, SONORA_KEYSTORE_PASSWORD, SONORA_KEY_ALIAS, and SONORA_KEY_PASSWORD in GitHub Actions Secrets.")
     }
     buildTypes {
         release {

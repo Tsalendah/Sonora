@@ -212,6 +212,9 @@ export function NowPlayingSheet({
               step={0.1}
               value={Math.min(displayedTime, effectiveDuration || 1)}
               onPointerDown={(e) => {
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {}
                 isScrubbingRef.current = true;
                 scrubValueRef.current = null;
                 scrubTrackIdRef.current = currentTrack.id;

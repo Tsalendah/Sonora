@@ -12,6 +12,7 @@ import {
   X,
   Trash2,
   WandSparkles,
+  ChevronRight,
 } from 'lucide-react';
 import { useAudioTime } from '@/hooks/use-audio-time';
 import { EQ_LABELS, EQ_PRESETS, formatDb, formatTime } from '@/lib/constants';
@@ -74,6 +75,9 @@ export function RightPanel({
   onRemoveFromQueue,
   language,
 }: RightPanelProps) {
+  const [eqDialogOpen, setEqDialogOpen] = useState(false);
+  const eqDialogOpenerRef = useRef<HTMLButtonElement | null>(null);
+  const eqDialogPanelRef = useRef<HTMLDivElement | null>(null);
   const t = getCopy(language);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
   const currentTime = useAudioTime(
@@ -179,6 +183,30 @@ export function RightPanel({
     return { eqCurvePath: d, eqAreaPath: area };
   }, [curveBands]);
 
+  // Compact preview of the active IEM target (or flat when no target selected).
+  const { targetPreviewPath, targetPreviewAreaPath } = useMemo(() => {
+    const w = 100;
+    const h = 64;
+    const padX = 6;
+    const count = 10;
+    const iem = IEM_TARGETS.find((p) => p.id === eq.preset);
+    const bands = eq.bypass || !iem ? new Array(count).fill(0) : iem.bands;
+    const step = (w - padX * 2) / (count - 1);
+    const pts = bands.map((db, i) => ({
+      x: padX + i * step,
+      y: h / 2 - (db / 12) * (h / 2 - 8),
+    }));
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 1; i < pts.length; i++) {
+      const prev = pts[i - 1];
+      const cur = pts[i];
+      const midX = (prev.x + cur.x) / 2;
+      d += ` C ${midX} ${prev.y}, ${midX} ${cur.y}, ${cur.x} ${cur.y}`;
+    }
+    const area = `${d} L ${pts[pts.length - 1].x} ${h / 2} L ${pts[0].x} ${h / 2} Z`;
+    return { targetPreviewPath: d, targetPreviewAreaPath: area };
+  }, [eq.preset, eq.bypass]);
+
   const applyEqPointer = (e: ReactPointerEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) return;
@@ -228,6 +256,193 @@ export function RightPanel({
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
   };
+
+  // Modal focus management: move focus in, trap Tab, close on Escape,
+  // and return focus to the opener on close (UX accessibility rule).
+  useEffect(() => {
+    if (!eqDialogOpen) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const openerFallback = eqDialogOpenerRef.current;
+    const panel = eqDialogPanelRef.current;
+    const focusables = () =>
+      Array.from(
+        panel?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), [tabindex="0"]'
+        ) ?? []
+    );
+    focusables()[0]?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setEqDialogOpen(false);
+        return;
+      }
+      if (e.key === 'Tab' && panel) {
+        const items = focusables();
+        if (items.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      (opener ?? openerFallback)?.focus();
+    };
+  }, [eqDialogOpen]);
+
+  const presetLabel = useMemo(() => {
+    const iem = IEM_TARGETS.find((p) => p.id === eq.preset);
+    if (iem) return iem.label;
+    const preset = EQ_PRESETS.find((p) => p.id === eq.preset);
+    if (preset) return preset.label;
+    return eq.preset === 'custom' ? 'Custom' : 'Flat';
+  }, [eq.preset]);
+
+  const autoEqCard = (
+    <div className="rounded-lg bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] p-2.5 space-y-1.5">
+      <div className="flex items-center gap-1.5 px-0.5">
+        <WandSparkles className="h-3.5 w-3.5" style={{ color: accentCss }} aria-hidden="true" />
+        <span className="text-[11px] font-medium text-[#f3efe6]">AutoEQ</span>
+        <span className="text-[10px] text-[#9e978c]">
+          {language === 'id' ? 'analisis lagu aktif' : 'analyze current track'}
+        </span>
+        <span className="ml-auto" aria-hidden="true" />
+      </div>
+      <div className="flex gap-1.5">
+        {([
+          { id: 'auto-bass', label: language === 'id' ? 'Bass' : 'Bass' },
+          { id: 'auto-treble', label: language === 'id' ? 'Treble' : 'Treble' },
+          { id: 'auto-loudness', label: language === 'id' ? 'Loudness' : 'Loudness' },
+        ] as const).map(({ id, label }) => {
+          const busy = autoEqBusy === id;
+          const active = eq.preset === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              disabled={autoEqBusy !== null || !currentTrack}
+              aria-pressed={active}
+              aria-busy={busy}
+              onClick={() => onAutoEq(id)}
+              className={cn(
+                'flex-1 min-h-[44px] sm:min-h-[34px] px-2 py-1.5 rounded-md text-xs font-medium transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 disabled:opacity-45',
+                active
+                  ? 'text-[#0e0e0d] bg-[#f3efe6] border-[#f3efe6]'
+                  : 'bg-[#1c1b18] border-[rgba(243,239,230,0.1)] text-[#f3efe6] hover:bg-[#24231f]'
+              )}
+            >
+              {busy ? (language === 'id' ? 'Menganalisis...' : 'Analyzing...') : label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Reference IEM target curves: vertical list */}
+      <div className="pt-1 border-t border-[rgba(243,239,230,0.06)] space-y-1">
+        <div className="flex items-center gap-1.5 px-0.5">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-[#9e978c]">
+            {language === 'id' ? 'Target IEM' : 'IEM targets'}
+          </span>
+          <span className="text-[10px] text-[#756f66]">
+            {language === 'id' ? 'profil tuning IEM terkenal' : 'well-known IEM tunings'}
+          </span>
+        </div>
+        <div className="flex items-stretch gap-2">
+          <div
+            className="flex flex-col gap-0.5 min-w-0 w-[55%] overflow-y-auto pr-0.5"
+            style={{ maxHeight: '172px' }}
+            role="listbox"
+            aria-label={language === 'id' ? 'Target IEM' : 'IEM targets'}
+          >
+            {IEM_TARGETS.map((target) => {
+              const active = eq.preset === target.id;
+              return (
+                <button
+                  key={target.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  title={target.hint}
+                  onClick={() => onEqPresetChange(target.id)}
+                  className={cn(
+                    'min-h-[32px] shrink-0 px-2.5 py-1 rounded-md text-[10px] text-left transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                    active
+                      ? 'text-[#0e0e0d] bg-[#f3efe6] border-[#f3efe6] font-medium'
+                      : 'bg-[#1a1916] border-[rgba(243,239,230,0.08)] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] hover:border-[rgba(243,239,230,0.18)]'
+                  )}
+                >
+                  {target.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex-1 min-w-0 rounded-md bg-[#181714] border border-[rgba(243,239,230,0.06)] px-1.5 py-1.5 flex items-center">
+            <svg
+              viewBox="0 0 300 64"
+              className="w-full h-16"
+              role="img"
+              aria-label={language === 'id' ? 'Kurva EQ aktif' : 'Active EQ curve'}
+            >
+              <line x1="6" y1="32" x2="294" y2="32" stroke="rgba(243,239,230,0.14)" strokeDasharray="2 2" />
+              <path
+                d={eqAreaPath}
+                fill={`rgba(${accent.r}, ${accent.g}, ${accent.b}, 0.14)`}
+              />
+              <path
+                d={eqCurvePath}
+                fill="none"
+                stroke={eq.bypass ? 'rgba(158,151,140,0.6)' : accentCss}
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+            </svg>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  const eqDialog = eqDialogOpen ? (
+    <div
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+    >
+      <div
+        className="absolute inset-0 bg-black/70"
+        onClick={() => setEqDialogOpen(false)}
+        aria-hidden="true"
+      />
+      <div
+        ref={eqDialogPanelRef}
+        className="relative w-full max-w-sm max-h-[80vh] overflow-y-auto rounded-xl bg-[#141412] border border-[rgba(243,239,230,0.12)] shadow-2xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <SlidersHorizontal className="h-4 w-4 shrink-0" style={{ color: accentCss }} aria-hidden="true" />
+            <h3 className="text-sm font-semibold text-[#f3efe6] truncate">{t.equalizer}</h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEqDialogOpen(false)}
+            aria-label="Close equalizer presets"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+        {autoEqCard}
+      </div>
+    </div>
+  ) : null;
 
   const activeLyricIndex = useMemo(() => {
     const lyrics = currentTrack?.lyrics;
@@ -490,78 +705,31 @@ export function RightPanel({
                 })}
               </div>
 
-              {/* AutoEQ: analyze current track, then apply the target curve */}
-              <div className="rounded-lg bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] p-2.5 space-y-1.5">
-                <div className="flex items-center gap-1.5 px-0.5">
-                  <WandSparkles className="h-3.5 w-3.5" style={{ color: accentCss }} aria-hidden="true" />
-                  <span className="text-[11px] font-medium text-[#f3efe6]">AutoEQ</span>
-                  <span className="text-[10px] text-[#9e978c]">
-                    {language === 'id' ? 'analisis lagu aktif' : 'analyze current track'}
-                  </span>
-                </div>
-                <div className="flex gap-1.5">
-                  {([
-                    { id: 'auto-bass', label: language === 'id' ? 'Bass' : 'Bass' },
-                    { id: 'auto-treble', label: language === 'id' ? 'Treble' : 'Treble' },
-                    { id: 'auto-loudness', label: language === 'id' ? 'Loudness' : 'Loudness' },
-                  ] as const).map(({ id, label }) => {
-                    const busy = autoEqBusy === id;
-                    const active = eq.preset === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        disabled={autoEqBusy !== null || !currentTrack}
-                        aria-pressed={active}
-                        aria-busy={busy}
-                        onClick={() => onAutoEq(id)}
-                        className={cn(
-                          'flex-1 min-h-[44px] sm:min-h-[34px] px-2 py-1.5 rounded-md text-xs font-medium transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 disabled:opacity-45',
-                          active
-                            ? 'text-[#0e0e0d] bg-[#f3efe6] border-[#f3efe6]'
-                            : 'bg-[#1c1b18] border-[rgba(243,239,230,0.1)] text-[#f3efe6] hover:bg-[#24231f]'
-                        )}
-                      >
-                        {busy ? (language === 'id' ? 'Menganalisis...' : 'Analyzing...') : label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Reference IEM target curves: instant-apply, no analysis needed */}
-                <div className="pt-1 border-t border-[rgba(243,239,230,0.06)] space-y-1">
-                  <div className="flex items-center gap-1.5 px-0.5">
-                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#9e978c]">
-                      {language === 'id' ? 'Target IEM' : 'IEM targets'}
-                    </span>
-                    <span className="text-[10px] text-[#756f66]">
-                      {language === 'id' ? 'profil tuning IEM terkenal' : 'well-known IEM tunings'}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {IEM_TARGETS.map((target) => {
-                      const active = eq.preset === target.id;
-                      return (
-                        <button
-                          key={target.id}
-                          type="button"
-                          aria-pressed={active}
-                          title={target.hint}
-                          onClick={() => onEqPresetChange(target.id)}
-                          className={cn(
-                            'min-h-[30px] px-2 py-1 rounded-full text-[10px] transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
-                            active
-                              ? 'text-[#0e0e0d] bg-[#f3efe6] border-[#f3efe6] font-medium'
-                              : 'bg-[#1a1916] border-[rgba(243,239,230,0.08)] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] hover:border-[rgba(243,239,230,0.18)]'
-                          )}
-                        >
-                          {target.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
+              {/* Equalizer presets: opens the AutoEQ / IEM targets dialog */}
+              <button
+                type="button"
+                onClick={() => setEqDialogOpen(true)}
+                ref={eqDialogOpenerRef}
+                aria-haspopup="dialog"
+                aria-expanded={eqDialogOpen}
+                className={cn(
+                  'w-full flex items-center gap-2 min-h-[44px] sm:min-h-[40px] px-3 rounded-lg border transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                  eq.bypass
+                    ? 'bg-[#0e0e0d] border-[rgba(243,239,230,0.08)] text-[#9e978c]'
+                    : 'bg-[#1a1916] border-[rgba(243,239,230,0.12)] text-[#f3efe6] hover:bg-[#24231f] hover:border-[rgba(243,239,230,0.2)]'
+                )}
+              >
+                <WandSparkles
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: eq.bypass ? '#756f66' : accentCss }}
+                  aria-hidden="true"
+                />
+                <span className="text-xs font-medium flex-1 min-w-0 truncate">AutoEQ</span>
+                <span className="text-[10px] font-mono text-[#9e978c] truncate max-w-[40%]">
+                  {presetLabel}
+                </span>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#756f66]" aria-hidden="true" />
+              </button>
             </div>
 
             <div className="rounded-lg bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] px-2 py-2.5">
@@ -644,6 +812,7 @@ export function RightPanel({
                   step={0.1}
                   value={eq.preamp}
                   onChange={(e) => onEqPreampChange(parseFloat(e.target.value))}
+                  aria-label="Preamp gain"
                   className="sonora-range relative z-10 w-full min-h-[44px] sm:min-h-[32px]"
                 />
               </div>
@@ -832,6 +1001,7 @@ export function RightPanel({
 
   return (
     <>
+      {eqDialog}
       <aside className="hidden xl:block w-80 2xl:w-[344px] shrink-0 h-full">{panelBody}</aside>
 
       <div

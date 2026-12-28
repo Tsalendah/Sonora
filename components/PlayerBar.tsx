@@ -127,9 +127,14 @@ export function PlayerBar({
           max={effectiveDuration || 1}
           step={0.1}
           value={Math.min(displayedTime, effectiveDuration || 1)}
-          onPointerDown={() => {
+          onPointerDown={(e) => {
             isScrubbingRef.current = true;
             scrubValueRef.current = null;
+            try {
+              e.currentTarget.setPointerCapture(e.pointerId);
+            } catch {
+              /* no-op: some browsers do not support pointer capture */
+            }
           }}
           onChange={(e) => {
             if (!currentTrack) return;
@@ -297,9 +302,14 @@ export function PlayerBar({
                 max={effectiveDuration || 1}
                 step={0.1}
                 value={Math.min(displayedTime, effectiveDuration || 1)}
-                onPointerDown={() => {
+                onPointerDown={(e) => {
                   isScrubbingRef.current = true;
                   scrubValueRef.current = null;
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    /* no-op: some browsers do not support pointer capture */
+                  }
                 }}
                 onChange={(e) => {
                   if (!currentTrack) return;

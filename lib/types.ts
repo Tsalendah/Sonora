@@ -42,8 +42,14 @@ export type IemTargetId =
   | 'iem-neutral-bright'
   | 'iem-vocal-focus'
   | 'iem-7hz-timeless'
+  | 'iem-7hz-chronos'
+  | 'iem-7hz-zero-2'
+  | 'iem-7hz-zero-3'
   | 'iem-moondrop-vdsf'
-  | 'iem-kinera-nanna';
+  | 'iem-kinera-nanna'
+  | 'iem-kinera-wyvern-black'
+  | 'iem-kinera-wyvern-white'
+  | 'iem-kinera-wyvern-black-cat';
 
 export type EqPresetId =
   | 'flat'

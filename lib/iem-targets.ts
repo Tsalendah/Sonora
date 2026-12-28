@@ -87,4 +87,58 @@ export const IEM_TARGETS: IemTargetCurve[] = [
     bands: [5, 4, 2.5, 1, 0.5, 1, 2.5, 3, 2, 0.5],
     preamp: -3,
   },
+  {
+    id: 'iem-7hz-chronos',
+    label: '7Hz Chronos',
+    hint: 'Planar reference: tight sub-bass, natural mids, smooth detailed treble',
+    // 7Hz Chronos: near-neutral bass with slight sub-bass tilt, clean
+    // mids, moderate pinna gain, non-fatiguing extended treble.
+    bands: [4, 3, 2, 0.5, 0, 0.5, 2, 3, 2, 0.5],
+    preamp: -2.5,
+  },
+  {
+    id: 'iem-7hz-zero-2',
+    label: '7Hz Zero 2',
+    hint: 'Budget planar favorite: warm U-shape, punchy bass, lively treble',
+    // 7Hz Zero 2: mid-bass punch with sub-bass warmth, slightly recessed
+    // midrange, energetic upper-mids and treble spark.
+    bands: [6, 5, 3, 0.5, -1, -0.5, 2, 3.5, 2.5, 1],
+    preamp: -3,
+  },
+  {
+    id: 'iem-7hz-zero-3',
+    label: '7Hz Zero 3',
+    hint: 'Refined successor: deeper sub-bass, cleaner mids, smoother top end',
+    // 7Hz Zero 3: sub-bass-focused shelf with less mid-bass than Zero 2,
+    // more neutral mids, tamed treble peak, airy extension.
+    bands: [6.5, 5, 2.5, 0.5, 0, 0.5, 2, 3, 2, 0.5],
+    preamp: -3,
+  },
+  {
+    id: 'iem-kinera-wyvern-black',
+    label: 'Celest Wyvern Black',
+    hint: 'Warm dynamic: deep rumbling bass, lush mids, gentle treble roll-off',
+    // Kinera Celest Wyvern Black: warm U-shape with big sub-bass shelf,
+    // smooth midrange, soft non-fatiguing treble.
+    bands: [6.5, 5, 3, 1, 0, 0.5, 1.5, 2.5, 1.5, 0],
+    preamp: -3,
+  },
+  {
+    id: 'iem-kinera-wyvern-white',
+    label: 'Celest Wyvern White',
+    hint: 'Balanced variant: tighter bass, forward vocals, brighter treble',
+    // Kinera Celest Wyvern White: leaner bass than Black, more forward
+    // upper-mids, airier treble for detail.
+    bands: [4, 3, 1.5, 0.5, 0, 1, 2.5, 3.5, 2, 1],
+    preamp: -2.5,
+  },
+  {
+    id: 'iem-kinera-wyvern-black-cat',
+    label: 'Celest Wyvern Black Cat',
+    hint: 'Dynamic and punchy: strong bass slam, clear mids, energetic top',
+    // Kinera Celest Wyvern Black Cat: punchy mid-bass with sub-bass
+    // extension, clear vocal presence, lively but controlled treble.
+    bands: [6, 4.5, 2.5, 1, 0, 1, 2.5, 3, 2, 1],
+    preamp: -3,
+  },
 ];

@@ -85,6 +85,7 @@ export function NowPlayingSheet({
   const [scrubState, setScrubState] = useState<{ trackId: string; time: number } | null>(null);
   const isScrubbingRef = useRef(false);
   const scrubValueRef = useRef<number | null>(null);
+  const scrubTrackIdRef = useRef<string | null>(null);
 
   if (!open || !currentTrack) return null;
 
@@ -96,12 +97,15 @@ export function NowPlayingSheet({
 
   const commitScrub = () => {
     if (!isScrubbingRef.current) return;
-    isScrubbingRef.current = false;
     const target = scrubValueRef.current;
+    const wasScrubbingTrack = scrubTrackIdRef.current;
+    scrubTrackIdRef.current = null;
+    isScrubbingRef.current = false;
     scrubValueRef.current = null;
-    setScrubState(null);
     if (target !== null) onSeek(target);
+    if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
   };
+  void commitScrub;
   const effectiveVolume = muted ? 0 : volume;
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
   const VolumeIcon = effectiveVolume === 0 ? VolumeX : effectiveVolume < 0.5 ? Volume1 : Volume2;
@@ -207,9 +211,10 @@ export function NowPlayingSheet({
               max={effectiveDuration || 1}
               step={0.1}
               value={Math.min(displayedTime, effectiveDuration || 1)}
-              onPointerDown={() => {
+              onPointerDown={(e) => {
                 isScrubbingRef.current = true;
                 scrubValueRef.current = null;
+                scrubTrackIdRef.current = currentTrack.id;
               }}
               onChange={(e) => {
                 const val = parseFloat(e.target.value);
@@ -220,10 +225,46 @@ export function NowPlayingSheet({
                   onSeek(val);
                 }
               }}
-              onPointerUp={commitScrub}
-              onPointerCancel={commitScrub}
-              onLostPointerCapture={commitScrub}
-              onBlur={commitScrub}
+              onPointerUp={(e) => {
+                if (!isScrubbingRef.current) return;
+                const target = scrubValueRef.current;
+                const wasScrubbingTrack = scrubTrackIdRef.current;
+                scrubTrackIdRef.current = null;
+                isScrubbingRef.current = false;
+                scrubValueRef.current = null;
+                if (target !== null) onSeek(target);
+                if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
+              }}
+              onPointerCancel={(e) => {
+                if (!isScrubbingRef.current) return;
+                const target = scrubValueRef.current;
+                const wasScrubbingTrack = scrubTrackIdRef.current;
+                scrubTrackIdRef.current = null;
+                isScrubbingRef.current = false;
+                scrubValueRef.current = null;
+                if (target !== null) onSeek(target);
+                if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
+              }}
+              onLostPointerCapture={(e) => {
+                if (!isScrubbingRef.current) return;
+                const target = scrubValueRef.current;
+                const wasScrubbingTrack = scrubTrackIdRef.current;
+                scrubTrackIdRef.current = null;
+                isScrubbingRef.current = false;
+                scrubValueRef.current = null;
+                if (target !== null) onSeek(target);
+                if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
+              }}
+              onBlur={(e) => {
+                if (!isScrubbingRef.current) return;
+                const target = scrubValueRef.current;
+                const wasScrubbingTrack = scrubTrackIdRef.current;
+                scrubTrackIdRef.current = null;
+                isScrubbingRef.current = false;
+                scrubValueRef.current = null;
+                if (target !== null) onSeek(target);
+                if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
+              }}
               aria-label="Seek track position"
               className="sonora-range relative z-10 w-full touch-none"
             />

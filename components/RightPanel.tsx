@@ -191,7 +191,7 @@ export function RightPanel({
     const idx = Math.min(count - 1, Math.max(0, Math.round((relX - padX) / step)));
     const relY = ((e.clientY - rect.top) / rect.height) * h;
     const rawDb = ((h / 2 - relY) / (h / 2 - 8)) * 12;
-    const db = Math.round(Math.max(-12, Math.min(12, rawDb)) * 2) / 2;
+    const db = Math.max(-12, Math.min(12, rawDb));
 
     setActiveDragBand(idx);
     const prev = lastDragPointRef.current;
@@ -201,7 +201,7 @@ export function RightPanel({
       for (let s = 1; s <= span; s++) {
         const bIdx = prev.idx + dir * s;
         const interp = prev.db + ((db - prev.db) * s) / span;
-        const snapped = Math.round(interp * 2) / 2;
+        const snapped = Math.round(interp * 10) / 10;
         onEqBandChange(bIdx, snapped);
       }
     } else {
@@ -641,7 +641,7 @@ export function RightPanel({
                   type="range"
                   min={-12}
                   max={12}
-                  step={0.5}
+                  step={0.1}
                   value={eq.preamp}
                   onChange={(e) => onEqPreampChange(parseFloat(e.target.value))}
                   className="sonora-range relative z-10 w-full min-h-[44px] sm:min-h-[32px]"
@@ -709,7 +709,7 @@ export function RightPanel({
                                   type="range"
                                   min={-12}
                                   max={12}
-                                  step={0.5}
+                                  step={0.1}
                                   value={val}
                                   onChange={(e) => onEqBandChange(idx, parseFloat(e.target.value))}
                                   onPointerDown={() => setActiveSliderBand(idx)}
@@ -718,6 +718,10 @@ export function RightPanel({
                                   onBlur={() => setActiveSliderBand(null)}
                                   aria-label={`${EQ_LABELS[idx]} Hz band`}
                                   className="peer absolute z-10 opacity-0 cursor-pointer touch-none w-40 h-6 -rotate-90"
+                                />
+                                <div
+                                  className="pointer-events-none absolute left-1/2 -translate-x-1/2 w-40 h-6 -rotate-90 opacity-0"
+                                  aria-hidden="true"
                                 />
                                 <div
                                   className={cn(

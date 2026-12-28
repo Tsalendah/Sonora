@@ -60,4 +60,31 @@ export const IEM_TARGETS: IemTargetCurve[] = [
     bands: [-1, -1, -0.5, 1, 2.5, 3.5, 3, 1.5, 0, -1.5],
     preamp: -1,
   },
+  {
+    id: 'iem-7hz-timeless',
+    label: '7Hz Timeless',
+    hint: 'Planar sub-bass rumble, clean mids, energetic airy treble (U-shape)',
+    // 7Hz Timeless: sub-bass shelf, minimal mid-bass bleed, forward pinna
+    // gain ~3k, extended airy treble. Normalized at 1 kHz = 0.
+    bands: [7, 5.5, 3, 0.5, 0, 0.5, 2, 3.5, 2.5, 1],
+    preamp: -3.5,
+  },
+  {
+    id: 'iem-moondrop-vdsf',
+    label: 'Moondrop VDSF',
+    hint: 'Moondrop house sound: lean tight bass, forward clean vocals, smooth detailed treble',
+    // Moondrop VDSF: modest sub-bass shelf (+3 dB), neutral lean mids,
+    // strong pinna gain ~2.5-3k, well-extended smooth treble.
+    bands: [3, 2, 1, 0, 0, 0.5, 2.5, 3.5, 2, 0.5],
+    preamp: -2.5,
+  },
+  {
+    id: 'iem-kinera-nanna',
+    label: 'Kinera Nanna',
+    hint: 'Kinera flagship: deep controlled sub-bass, lush organic mids, silky airy treble',
+    // Kinera Nanna: sub-bass extension without mid-bass bloat, lush
+    // forward mids with 2-4k pinna lift, smooth non-fatiguing treble.
+    bands: [5, 4, 2.5, 1, 0.5, 1, 2.5, 3, 2, 0.5],
+    preamp: -3,
+  },
 ];

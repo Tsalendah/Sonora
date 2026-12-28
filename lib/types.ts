@@ -40,7 +40,10 @@ export type IemTargetId =
   | 'iem-diffuse-field'
   | 'iem-bass-head'
   | 'iem-neutral-bright'
-  | 'iem-vocal-focus';
+  | 'iem-vocal-focus'
+  | 'iem-7hz-timeless'
+  | 'iem-moondrop-vdsf'
+  | 'iem-kinera-nanna';
 
 export type EqPresetId =
   | 'flat'

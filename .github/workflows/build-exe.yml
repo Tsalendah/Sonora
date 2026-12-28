@@ -47,6 +47,7 @@ jobs:
       - name: Build Windows installer
         env:
           SONORA_VERSION_NAME: ${{ env.APP_VERSION }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run electron:build
 
       - name: Rename installer with version

@@ -1,0 +1,80 @@
+name: Build Windows Exe
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Compute Exe version
+        shell: bash
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            APP_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            APP_VERSION=$(node -p "require('./package.json').version")
+          fi
+          EXE_NAME="sonora-v${APP_VERSION}-setup-x64.exe"
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          echo "EXE_NAME=$EXE_NAME" >> "$GITHUB_ENV"
+          echo "Building $EXE_NAME"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build static web app
+        run: npm run build
+
+      - name: Build Windows installer
+        env:
+          SONORA_VERSION_NAME: ${{ env.APP_VERSION }}
+        run: npm run electron:build
+
+      - name: Rename installer with version
+        shell: pwsh
+        run: |
+          $src = Get-ChildItem dist-electron -Filter *.exe | Select-Object -First 1
+          Copy-Item $src.FullName "dist-electron/$env:EXE_NAME"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonora-exe-v${{ env.APP_VERSION }}
+          path: dist-electron/${{ env.EXE_NAME }}
+
+      - name: Publish versioned Exe to GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="${{ github.ref_name }}"
+          if [ "$TAG" = "${TAG#v}" ] || [ -z "$TAG" ]; then
+            TAG="latest"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist-electron/$EXE_NAME" --clobber
+          else
+            gh release create "$TAG" "dist-electron/$EXE_NAME" \
+              --title "Sonora v$APP_VERSION" \
+              --notes "Automated Windows installer build ($EXE_NAME, commit $SHORT_SHA)."
+          fi

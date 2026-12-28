@@ -32,6 +32,7 @@ import {
   formatTime,
 } from '@/lib/constants';
 import { audioEngine } from '@/lib/audio-engine';
+import { IEM_TARGETS } from '@/lib/iem-targets';
 import { getCopy } from '@/lib/i18n';
 import { fetchOnlineLyrics, getCachedLyrics, saveCachedLyrics } from '@/lib/lyrics';
 import {
@@ -212,6 +213,7 @@ export function SonoraApp() {
   const [sleepRemainingSec, setSleepRemainingSec] = useState(0);
   const [sleepMenuOpen, setSleepMenuOpen] = useState(false);
   const [fetchingLyrics, setFetchingLyrics] = useState(false);
+  const [autoEqBusy, setAutoEqBusy] = useState<EqPresetId | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const lyricsAbortRef = useRef<AbortController | null>(null);
 
@@ -1765,7 +1767,7 @@ export function SonoraApp() {
 
   const handleEqPreampChange = (db: number) => {
     const val = clamp(db, -12, 12);
-    setCustomEq({ bands: [...eq.bands], preamp: val });
+    setCustomEq({ bands: [...eqRef.current.bands], preamp: val });
     setEq((prev) => ({
       ...prev,
       preset: 'custom',
@@ -1785,6 +1787,18 @@ export function SonoraApp() {
       }));
       return;
     }
+    const iemTarget = IEM_TARGETS.find((p) => p.id === presetId);
+    if (iemTarget) {
+      setCustomEq({ bands: [...iemTarget.bands], preamp: iemTarget.preamp });
+      setEq((prev) => ({
+        ...prev,
+        preset: iemTarget.id,
+        bands: [...iemTarget.bands],
+        preamp: iemTarget.preamp,
+        bypass: false,
+      }));
+      return;
+    }
     const found = EQ_PRESETS.find((p) => p.id === presetId);
     if (!found) return;
     setEq((prev) => ({
@@ -1794,6 +1808,58 @@ export function SonoraApp() {
       preamp: found.preamp,
       bypass: false,
     }));
+  };
+
+  // AutoEQ: analyze the live spectrum of the current track, then tilt the
+  // curve toward the chosen target (bass / treble / loudness) so it sounds
+  // balanced without crushing the track's own character.
+  const handleAutoEq = async (presetId: Extract<EqPresetId, 'auto-bass' | 'auto-treble' | 'auto-loudness'>) => {
+    if (autoEqBusy) return;
+    if (!currentTrack || !isPlaying) {
+      showToast(
+        language === 'id'
+          ? 'Putar lagu dulu supaya AutoEQ bisa menganalisis.'
+          : 'Play a track first so AutoEQ can analyze it.'
+      );
+      return;
+    }
+    setAutoEqBusy(presetId);
+    try {
+      const result = await audioEngine.analyzeSpectrum(2200);
+      if (!result) {
+        showToast(language === 'id' ? 'Analyser belum siap, putar lagu dulu.' : 'Analyser not ready, play a track first.');
+        return;
+      }
+      const bands = result.energyDb.map((db, i) => {
+        const norm = result.energy[i]; // 0..1, 1 = loudest band
+        const level = db <= -55 ? 0 : Math.max(0, Math.min(1, (db + 55) / 55));
+        let tilt: number;
+        if (presetId === 'auto-bass') {
+          tilt = (i < 3 ? 5.5 : i < 5 ? 2.5 : i < 7 ? -0.5 : -2.5);
+        } else if (presetId === 'auto-treble') {
+          tilt = (i < 3 ? -2.5 : i < 5 ? -0.5 : i < 7 ? 2.5 : 5.5);
+        } else {
+          tilt = i < 3 ? 4 : i < 5 ? 0 : i < 7 ? 1.5 : 4.5; // loudness: smile curve
+        }
+        const deficit = (1 - norm) * 4 * level; // lift bands quieter than the loudest
+        const val = tilt * 0.6 + deficit;
+        return Math.round(clamp(val, -12, 12) * 2) / 2;
+      });
+      const preamp = -Math.max(...bands.map((v) => Math.abs(v))) * 0.5;
+      const roundedPreamp = Math.round(preamp * 2) / 2;
+      setCustomEq({ bands: [...bands], preamp: roundedPreamp });
+      setEq((prev) => ({
+        ...prev,
+        preset: presetId,
+        bands,
+        preamp: roundedPreamp,
+        bypass: false,
+      }));
+    } catch {
+      showToast(language === 'id' ? 'AutoEQ gagal, coba lagi.' : 'AutoEQ failed, try again.');
+    } finally {
+      setAutoEqBusy(null);
+    }
   };
 
   const handleEqReset = () => {
@@ -2971,6 +3037,8 @@ export function SonoraApp() {
           onEqPresetChange={handleEqPresetChange}
           onEqBypassToggle={() => setEq((prev) => ({ ...prev, bypass: !prev.bypass }))}
           onEqReset={handleEqReset}
+          autoEqBusy={autoEqBusy}
+          onAutoEq={handleAutoEq}
           queue={activeQueueTracks}
           onPlayTrack={(id) => {
             playedInShuffleRef.current.clear();

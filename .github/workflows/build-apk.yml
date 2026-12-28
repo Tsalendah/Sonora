@@ -34,10 +34,9 @@ jobs:
           RUN_NUM=${{ github.run_number }}
           if [ "${{ github.ref_type }}" = "tag" ]; then
             APP_VERSION="${GITHUB_REF_NAME#v}"
-          elif [ "$RUN_NUM" -le 9 ]; then
-            APP_VERSION="1.0.${RUN_NUM}"
           else
-            APP_VERSION="1.$((RUN_NUM - 9))"
+            # Version comes from package.json so failed runs never bump it.
+            APP_VERSION=$(node -p "require('./package.json').version")
           fi
           APK_NAME="sonora-v${APP_VERSION}.apk"
           echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
@@ -132,3 +131,13 @@ jobs:
                 --latest
             fi
           fi
+
+      - name: Sync release version to package.json
+        if: github.ref_type == 'tag'
+        run: |
+          npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json
+          git commit -m "Bump version to ${GITHUB_REF_NAME#v}" || true
+          git push origin HEAD:main

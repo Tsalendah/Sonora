@@ -11,11 +11,13 @@ import {
   Power,
   X,
   Trash2,
+  WandSparkles,
 } from 'lucide-react';
 import { useAudioTime } from '@/hooks/use-audio-time';
 import { EQ_LABELS, EQ_PRESETS, formatDb, formatTime } from '@/lib/constants';
 import { getCopy } from '@/lib/i18n';
 import type { DominantColor, EqPresetId, EqState, Language, RightTab, Track } from '@/lib/types';
+import { IEM_TARGETS } from '@/lib/iem-targets';
 import { CoverArt } from './CoverArt';
 import { cn } from '@/lib/utils';
 
@@ -38,6 +40,8 @@ interface RightPanelProps {
   onEqPresetChange: (preset: EqPresetId) => void;
   onEqBypassToggle: () => void;
   onEqReset: () => void;
+  autoEqBusy: EqPresetId | null;
+  onAutoEq: (presetId: 'auto-bass' | 'auto-treble' | 'auto-loudness') => void;
   queue: Track[];
   onPlayTrack: (trackId: string) => void;
   onRemoveFromQueue: (trackId: string) => void;
@@ -63,6 +67,8 @@ export function RightPanel({
   onEqPresetChange,
   onEqBypassToggle,
   onEqReset,
+  autoEqBusy,
+  onAutoEq,
   queue,
   onPlayTrack,
   onRemoveFromQueue,
@@ -432,7 +438,7 @@ export function RightPanel({
                       {eq.bypass ? t.bypassed : t.active}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#9e978c] mt-0.5">{t.tenBandEq}</p>
+                  <p className="text-[11px] text-[#9e978c] mt-0.5">{t.tenBandEq} · 2 x 5</p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -463,7 +469,7 @@ export function RightPanel({
               </div>
 
               <div className="flex flex-wrap gap-1.5">
-                {EQ_PRESETS.map((preset) => {
+                {EQ_PRESETS.filter((p) => !p.id.startsWith('auto-')).map((preset) => {
                   const active = eq.preset === preset.id;
                   return (
                     <button
@@ -482,6 +488,79 @@ export function RightPanel({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* AutoEQ: analyze current track, then apply the target curve */}
+              <div className="rounded-lg bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] p-2.5 space-y-1.5">
+                <div className="flex items-center gap-1.5 px-0.5">
+                  <WandSparkles className="h-3.5 w-3.5" style={{ color: accentCss }} aria-hidden="true" />
+                  <span className="text-[11px] font-medium text-[#f3efe6]">AutoEQ</span>
+                  <span className="text-[10px] text-[#9e978c]">
+                    {language === 'id' ? 'analisis lagu aktif' : 'analyze current track'}
+                  </span>
+                </div>
+                <div className="flex gap-1.5">
+                  {([
+                    { id: 'auto-bass', label: language === 'id' ? 'Bass' : 'Bass' },
+                    { id: 'auto-treble', label: language === 'id' ? 'Treble' : 'Treble' },
+                    { id: 'auto-loudness', label: language === 'id' ? 'Loudness' : 'Loudness' },
+                  ] as const).map(({ id, label }) => {
+                    const busy = autoEqBusy === id;
+                    const active = eq.preset === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={autoEqBusy !== null || !currentTrack}
+                        aria-pressed={active}
+                        aria-busy={busy}
+                        onClick={() => onAutoEq(id)}
+                        className={cn(
+                          'flex-1 min-h-[44px] sm:min-h-[34px] px-2 py-1.5 rounded-md text-xs font-medium transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 disabled:opacity-45',
+                          active
+                            ? 'text-[#0e0e0d] bg-[#f3efe6] border-[#f3efe6]'
+                            : 'bg-[#1c1b18] border-[rgba(243,239,230,0.1)] text-[#f3efe6] hover:bg-[#24231f]'
+                        )}
+                      >
+                        {busy ? (language === 'id' ? 'Menganalisis...' : 'Analyzing...') : label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Reference IEM target curves: instant-apply, no analysis needed */}
+                <div className="pt-1 border-t border-[rgba(243,239,230,0.06)] space-y-1">
+                  <div className="flex items-center gap-1.5 px-0.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-[#9e978c]">
+                      {language === 'id' ? 'Target IEM' : 'IEM targets'}
+                    </span>
+                    <span className="text-[10px] text-[#756f66]">
+                      {language === 'id' ? 'profil tuning IEM terkenal' : 'well-known IEM tunings'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {IEM_TARGETS.map((target) => {
+                      const active = eq.preset === target.id;
+                      return (
+                        <button
+                          key={target.id}
+                          type="button"
+                          aria-pressed={active}
+                          title={target.hint}
+                          onClick={() => onEqPresetChange(target.id)}
+                          className={cn(
+                            'min-h-[30px] px-2 py-1 rounded-full text-[10px] transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                            active
+                              ? 'text-[#0e0e0d] bg-[#f3efe6] border-[#f3efe6] font-medium'
+                              : 'bg-[#1a1916] border-[rgba(243,239,230,0.08)] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] hover:border-[rgba(243,239,230,0.18)]'
+                          )}
+                        >
+                          {target.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -572,94 +651,96 @@ export function RightPanel({
 
             <div className={cn('space-y-2', eq.bypass && 'opacity-55')}>
               <div className="rounded-lg bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] px-2 pt-7 pb-3">
-                <div className="flex items-stretch gap-1.5">
-                  <div className="flex flex-col justify-between h-44 py-0.5 pr-1 text-right font-mono text-[9px] tabular-nums text-[#9e978c] shrink-0 select-none">
-                    <span>+12</span>
-                    <span>0</span>
-                    <span>-12</span>
-                  </div>
-                  <div className="relative flex-1 min-w-0">
-                    <div className="pointer-events-none absolute inset-x-0 top-0 h-44" aria-hidden="true">
-                      {[0, 12.5, 25, 37.5, 50, 62.5, 75, 87.5, 100].map((pos) => (
-                        <div
-                          key={pos}
-                          className={cn(
-                            'absolute inset-x-0 h-px',
-                            pos === 50
-                              ? 'bg-[rgba(243,239,230,0.18)]'
-                              : pos === 25 || pos === 75
-                                ? 'bg-[rgba(243,239,230,0.1)]'
-                                : 'bg-[rgba(243,239,230,0.05)]'
-                          )}
-                          style={{ top: `${pos}%` }}
-                        />
-                      ))}
+                <div className="relative">
+                  <div className="flex items-stretch gap-1.5">
+                    <div className="flex flex-col justify-between h-40 py-0.5 pr-1 text-right font-mono text-[9px] tabular-nums text-[#9e978c] shrink-0 select-none">
+                      <span>+12</span>
+                      <span>0</span>
+                      <span>-12</span>
                     </div>
-                    <div className="relative z-10 grid grid-cols-10 gap-0.5">
-                      {eq.bands.map((val, idx) => {
-                        const dbVal = displayBands[idx] ?? val;
-                        const pct = ((dbVal + 12) / 24) * 100;
-                        const isBubbleVisible = activeSliderBand === idx || activeDragBand === idx;
-                        const readout =
-                          val === 0
-                            ? '0'
-                            : `${val > 0 ? '+' : ''}${Number.isInteger(val) ? val : val.toFixed(1)}`;
-                        return (
-                          <div key={EQ_LABELS[idx]} className="relative flex flex-col items-center gap-2">
-                            {isBubbleVisible && (
-                              <span
-                                role="status"
-                                className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 z-20 px-1.5 py-0.5 rounded bg-[#24231f] border border-[rgba(243,239,230,0.18)] font-mono text-[9px] tabular-nums text-[#f3efe6] whitespace-nowrap shadow-md"
-                              >
-                                {readout}
-                              </span>
+                    <div className="relative flex-1 min-w-0">
+                      <div className="pointer-events-none absolute inset-x-0 top-0 h-40" aria-hidden="true">
+                        {[0, 12.5, 25, 37.5, 50, 62.5, 75, 87.5, 100].map((pos) => (
+                          <div
+                            key={pos}
+                            className={cn(
+                              'absolute inset-x-0 h-px',
+                              pos === 50
+                                ? 'bg-[rgba(243,239,230,0.18)]'
+                                : pos === 25 || pos === 75
+                                  ? 'bg-[rgba(243,239,230,0.1)]'
+                                  : 'bg-[rgba(243,239,230,0.05)]'
                             )}
-                            <div className="relative h-44 w-full flex items-center justify-center">
-                              <div className="w-1.5 h-full rounded-full bg-[#262521] relative overflow-hidden">
-                                <div
-                                  className="absolute inset-x-0 rounded-full"
-                                  style={{
-                                    backgroundColor: eq.bypass ? '#756f66' : accentCss,
-                                    bottom: dbVal >= 0 ? '50%' : `${pct}%`,
-                                    height: `${(Math.abs(dbVal) / 24) * 100}%`,
-                                  }}
-                                />
-                              </div>
-                              <input
-                                type="range"
-                                min={-12}
-                                max={12}
-                                step={0.5}
-                                value={val}
-                                onChange={(e) => onEqBandChange(idx, parseFloat(e.target.value))}
-                                onPointerDown={() => setActiveSliderBand(idx)}
-                                onPointerUp={() => setActiveSliderBand(null)}
-                                onPointerCancel={() => setActiveSliderBand(null)}
-                                onBlur={() => setActiveSliderBand(null)}
-                                aria-label={`${EQ_LABELS[idx]} Hz band`}
-                                className="peer absolute z-10 opacity-0 cursor-pointer touch-none w-44 h-6 -rotate-90"
-                              />
-                              <div
-                                className={cn(
-                                  'pointer-events-none absolute left-1/2 -translate-x-1/2 w-5 h-3.5 rounded-full bg-[#1c1b18] border flex items-center justify-center shadow-sm transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[#f3efe6] peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-[#0e0e0d]',
-                                  isBubbleVisible
-                                    ? 'border-[#f3efe6] bg-[#24231f]'
-                                    : 'border-[rgba(243,239,230,0.28)]'
-                                )}
-                                style={{ bottom: `calc(${pct}% - 7px)` }}
-                              >
+                            style={{ top: `${pos}%` }}
+                          />
+                        ))}
+                      </div>
+                      <div className="relative z-10 grid grid-cols-5 gap-x-1 gap-y-4">
+                        {eq.bands.map((val, idx) => {
+                          const dbVal = displayBands[idx] ?? val;
+                          const pct = ((dbVal + 12) / 24) * 100;
+                          const isBubbleVisible = activeSliderBand === idx || activeDragBand === idx;
+                          const readout =
+                            val === 0
+                              ? '0'
+                              : `${val > 0 ? '+' : ''}${Number.isInteger(val) ? val : val.toFixed(1)}`;
+                          return (
+                            <div key={EQ_LABELS[idx]} className="relative flex flex-col items-center gap-1.5">
+                              {isBubbleVisible && (
                                 <span
-                                  className="block w-2.5 h-px rounded-full"
-                                  style={{ backgroundColor: eq.bypass ? '#9e978c' : accentCss }}
+                                  role="status"
+                                  className="pointer-events-none absolute -top-6 left-1/2 -translate-x-1/2 z-20 px-1.5 py-0.5 rounded bg-[#24231f] border border-[rgba(243,239,230,0.18)] font-mono text-[9px] tabular-nums text-[#f3efe6] whitespace-nowrap shadow-md"
+                                >
+                                  {readout}
+                                </span>
+                              )}
+                              <div className="relative h-40 w-full flex items-center justify-center">
+                                <div className="w-1.5 h-full rounded-full bg-[#262521] relative overflow-hidden">
+                                  <div
+                                    className="absolute inset-x-0 rounded-full"
+                                    style={{
+                                      backgroundColor: eq.bypass ? '#756f66' : accentCss,
+                                      bottom: dbVal >= 0 ? '50%' : `${pct}%`,
+                                      height: `${(Math.abs(dbVal) / 24) * 100}%`,
+                                    }}
+                                  />
+                                </div>
+                                <input
+                                  type="range"
+                                  min={-12}
+                                  max={12}
+                                  step={0.5}
+                                  value={val}
+                                  onChange={(e) => onEqBandChange(idx, parseFloat(e.target.value))}
+                                  onPointerDown={() => setActiveSliderBand(idx)}
+                                  onPointerUp={() => setActiveSliderBand(null)}
+                                  onPointerCancel={() => setActiveSliderBand(null)}
+                                  onBlur={() => setActiveSliderBand(null)}
+                                  aria-label={`${EQ_LABELS[idx]} Hz band`}
+                                  className="peer absolute z-10 opacity-0 cursor-pointer touch-none w-40 h-6 -rotate-90"
                                 />
+                                <div
+                                  className={cn(
+                                    'pointer-events-none absolute left-1/2 -translate-x-1/2 w-5 h-3.5 rounded-full bg-[#1c1b18] border flex items-center justify-center shadow-sm transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-[#f3efe6] peer-focus-visible:ring-offset-1 peer-focus-visible:ring-offset-[#0e0e0d]',
+                                    isBubbleVisible
+                                      ? 'border-[#f3efe6] bg-[#24231f]'
+                                      : 'border-[rgba(243,239,230,0.28)]'
+                                  )}
+                                  style={{ bottom: `calc(${pct}% - 7px)` }}
+                                >
+                                  <span
+                                    className="block w-2.5 h-px rounded-full"
+                                    style={{ backgroundColor: eq.bypass ? '#9e978c' : accentCss }}
+                                  />
+                                </div>
                               </div>
+                              <span className="font-mono text-[9px] tabular-nums text-[#9e978c] leading-none">
+                                {EQ_LABELS[idx]}
+                              </span>
                             </div>
-                            <span className="font-mono text-[9px] tabular-nums text-[#9e978c] leading-none">
-                              {EQ_LABELS[idx]}
-                            </span>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>

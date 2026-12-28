@@ -35,7 +35,23 @@ export interface Playlist {
   createdAt: number;
 }
 
-export type EqPresetId = 'flat' | 'deep-warm-bass' | 'vocal-boost' | 'bass-punch' | 'custom';
+export type IemTargetId =
+  | 'iem-harman-ie-2019'
+  | 'iem-diffuse-field'
+  | 'iem-bass-head'
+  | 'iem-neutral-bright'
+  | 'iem-vocal-focus';
+
+export type EqPresetId =
+  | 'flat'
+  | 'deep-warm-bass'
+  | 'vocal-boost'
+  | 'bass-punch'
+  | 'auto-bass'
+  | 'auto-treble'
+  | 'auto-loudness'
+  | IemTargetId
+  | 'custom';
 
 export interface EqState {
   preset: EqPresetId;

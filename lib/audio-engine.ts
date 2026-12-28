@@ -125,6 +125,82 @@ export class SonoraAudioEngine {
   getAnalyser(): AnalyserNode | null {
     return this.analyser;
   }
+
+  getAudioContext(): AudioContext | null {
+    return this.ctx;
+  }
+
+  /**
+   * AutoEQ "Poweramp-style": analyze the currently playing track's spectrum
+   * via the AnalyserNode and derive a 10-band correction curve.
+   * - energyDb: average spectrum level (dB) per EQ band over the sample window
+   * - energy: normalized 0..1 loudness per EQ band (relative to the loudest band)
+   */
+  async analyzeSpectrum(
+    durationMs: number = 2500
+  ): Promise<{ energyDb: number[]; energy: number[] } | null> {
+    if (!this.analyser || !this.ctx) return null;
+    if (this.ctx.state === 'suspended') {
+      try {
+        await this.ctx.resume();
+      } catch {
+        return null;
+      }
+    }
+    const analyser = this.analyser;
+    const fft = new Float32Array(analyser.frequencyBinCount);
+    const sampleRate = this.ctx.sampleRate;
+    const bins = EQ_FREQUENCIES.map((freq) => {
+      const halfHz = freq === 16000 ? freq * 1.35 : freq * 1.414;
+      return Math.min(
+        analyser.frequencyBinCount - 1,
+        Math.max(1, Math.round((halfHz / (sampleRate / 2)) * analyser.frequencyBinCount))
+      );
+    });
+
+    const sums = new Array<number>(EQ_FREQUENCIES.length).fill(0);
+    const counts = new Array<number>(EQ_FREQUENCIES.length).fill(0);
+    let lo = 0;
+    const frameInterval = 1000 / 30;
+    let last = -Infinity;
+
+    return new Promise((resolve) => {
+      const step = (now: number) => {
+        if (now - last >= frameInterval) {
+          last = now;
+          analyser.getFloatFrequencyData(fft);
+          for (let b = 0; b < bins.length; b++) {
+            const from = lo;
+            const to = bins[b];
+            let peak = -Infinity;
+            for (let i = from; i <= to; i++) {
+              const v = fft[i];
+              if (v > peak) peak = v;
+            }
+            if (Number.isFinite(peak)) {
+              sums[b] += peak;
+              counts[b] += 1;
+            }
+            lo = bins[b] + 1;
+          }
+        }
+        if (now - start < durationMs) {
+          requestAnimationFrame(step);
+        } else {
+          const energyDb = sums.map((s, i) => (counts[i] > 0 ? s / counts[i] : -90));
+          const maxDb = Math.max(...energyDb);
+          const floor = -55; // below this the band is treated as silence
+          const energy = energyDb.map((db) =>
+            maxDb <= floor ? 0 : Math.pow(10, (db - maxDb) / 20)
+          );
+          resolve({ energyDb, energy });
+        }
+      };
+      const start = performance.now();
+      last = start;
+      requestAnimationFrame(step);
+    });
+  }
 }
 
 export const audioEngine = new SonoraAudioEngine();

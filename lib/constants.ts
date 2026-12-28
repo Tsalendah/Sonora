@@ -37,6 +37,24 @@ export const EQ_PRESETS: EqPreset[] = [
     preamp: -3,
   },
   {
+    id: 'auto-bass',
+    label: 'Bass Boost',
+    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    preamp: 0,
+  },
+  {
+    id: 'auto-treble',
+    label: 'Treble Boost',
+    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    preamp: 0,
+  },
+  {
+    id: 'auto-loudness',
+    label: 'Loudness',
+    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    preamp: 0,
+  },
+  {
     id: 'custom',
     label: 'Custom',
     bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],

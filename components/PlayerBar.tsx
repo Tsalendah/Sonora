@@ -17,7 +17,7 @@ import {
   PanelRight,
   Moon,
 } from 'lucide-react';
-import { useAudioTime } from '@/hooks/use-audio-time';
+import { useScrubSeek } from '@/hooks/use-scrub-seek';
 import { formatTime } from '@/lib/constants';
 import { getCopy } from '@/lib/i18n';
 import type { DominantColor, Language, RepeatMode, Track } from '@/lib/types';
@@ -86,28 +86,16 @@ export function PlayerBar({
   language,
 }: PlayerBarProps) {
   const t = getCopy(language);
-  const rawTime = useAudioTime(audioRef, Boolean(currentTrack));
-  const [scrubState, setScrubState] = useState<{ trackId: string; time: number } | null>(null);
-  const isScrubbingRef = useRef(false);
-  const scrubValueRef = useRef<number | null>(null);
-
-  const currentTime = currentTrack ? rawTime : 0;
-  const displayedTime =
-    currentTrack && scrubState && scrubState.trackId === currentTrack.id
-      ? scrubState.time
-      : currentTime;
+  const { displayedTime, startScrub, updateScrub, commitScrub } = useScrubSeek(
+    audioRef,
+    currentTrack?.id ?? null,
+    Boolean(currentTrack),
+    onSeek,
+  );
   const effectiveDuration = duration > 0 ? duration : currentTrack?.duration ?? 0;
   const progressPct =
     effectiveDuration > 0 ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100)) : 0;
 
-  const commitScrub = () => {
-    if (!isScrubbingRef.current) return;
-    isScrubbingRef.current = false;
-    const target = scrubValueRef.current;
-    scrubValueRef.current = null;
-    setScrubState(null);
-    if (target !== null) onSeek(target);
-  };
   const effectiveVolume = muted ? 0 : volume;
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
 
@@ -128,8 +116,7 @@ export function PlayerBar({
           step={0.1}
           value={Math.min(displayedTime, effectiveDuration || 1)}
           onPointerDown={(e) => {
-            isScrubbingRef.current = true;
-            scrubValueRef.current = null;
+            startScrub();
             try {
               e.currentTarget.setPointerCapture(e.pointerId);
             } catch {
@@ -137,14 +124,7 @@ export function PlayerBar({
             }
           }}
           onChange={(e) => {
-            if (!currentTrack) return;
-            const val = parseFloat(e.target.value);
-            if (isScrubbingRef.current) {
-              scrubValueRef.current = val;
-              setScrubState({ trackId: currentTrack.id, time: val });
-            } else {
-              onSeek(val);
-            }
+            updateScrub(parseFloat(e.target.value));
           }}
           onPointerUp={commitScrub}
           onPointerCancel={commitScrub}
@@ -303,8 +283,7 @@ export function PlayerBar({
                 step={0.1}
                 value={Math.min(displayedTime, effectiveDuration || 1)}
                 onPointerDown={(e) => {
-                  isScrubbingRef.current = true;
-                  scrubValueRef.current = null;
+                  startScrub();
                   try {
                     e.currentTarget.setPointerCapture(e.pointerId);
                   } catch {
@@ -312,14 +291,7 @@ export function PlayerBar({
                   }
                 }}
                 onChange={(e) => {
-                  if (!currentTrack) return;
-                  const val = parseFloat(e.target.value);
-                  if (isScrubbingRef.current) {
-                    scrubValueRef.current = val;
-                    setScrubState({ trackId: currentTrack.id, time: val });
-                  } else {
-                    onSeek(val);
-                  }
+                  updateScrub(parseFloat(e.target.value));
                 }}
                 onPointerUp={commitScrub}
                 onPointerCancel={commitScrub}
@@ -428,7 +400,7 @@ export function PlayerBar({
       {/* Mobile utility strip with 44px touch targets and zero horizontal overflow */}
       <div className="sm:hidden flex items-center justify-between gap-1 px-2 border-t border-[rgba(243,239,230,0.06)]">
         <span className="font-mono text-[10px] tabular-nums text-[#b8b1a6] pl-1 shrink-0">
-          {formatTime(currentTime)}/{formatTime(effectiveDuration)}
+          {formatTime(displayedTime)}/{formatTime(effectiveDuration)}
         </span>
         <div className="flex items-center">
           {currentTrack && (

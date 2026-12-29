@@ -1223,7 +1223,16 @@ export function SonoraApp() {
 
     const idx = list.findIndex((t) => t.id === currentTrackId);
     if (idx < 0) {
-      await playTrack(list[0], true);
+      // Current track is not in the active queue (e.g. queue was re-seeded from
+      // a filtered view). Continue in library order instead of jumping to the
+      // first track of the queue.
+      const lib = tracksRef.current.filter((t) => Boolean(t.url));
+      const libIdx = lib.findIndex((t) => t.id === currentTrackId);
+      const fallbackIdx = libIdx >= 0 ? (libIdx + 1) % lib.length : 0;
+      const next = lib[fallbackIdx];
+      if (next) {
+        await playTrack(next, true);
+      }
       return;
     }
     const nextIdx = (idx + 1) % list.length;

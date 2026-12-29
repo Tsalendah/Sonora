@@ -18,7 +18,7 @@ import {
   SlidersHorizontal,
   Moon,
 } from 'lucide-react';
-import { useAudioTime } from '@/hooks/use-audio-time';
+import { useScrubSeek } from '@/hooks/use-scrub-seek';
 import { formatTime } from '@/lib/constants';
 import { getCopy } from '@/lib/i18n';
 import type { DominantColor, Language, RepeatMode, RightTab, Track } from '@/lib/types';
@@ -83,29 +83,31 @@ export function NowPlayingSheet({
   language,
 }: NowPlayingSheetProps) {
   const t = getCopy(language);
-  const rawTime = useAudioTime(audioRef, open && Boolean(currentTrack));
-  const [scrubState, setScrubState] = useState<{ trackId: string; time: number } | null>(null);
+  const { displayedTime: hookDisplayedTime, startScrub, updateScrub, commitScrub } = useScrubSeek(
+    audioRef,
+    currentTrack?.id ?? null,
+    open && Boolean(currentTrack),
+    onSeek,
+  );
   const [showLyrics, setShowLyrics] = useState(false);
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const swipeStartRef = useRef<{ x: number; y: number; id: number } | null>(null);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
   const isScrubbingRef = useRef(false);
-  const scrubValueRef = useRef<number | null>(null);
-  const scrubTrackIdRef = useRef<string | null>(null);
 
   const activeLyricIndex = useMemo(() => {
     const lyrics = currentTrack?.lyrics;
     if (!lyrics || lyrics.length === 0) return -1;
     let idx = -1;
     for (let i = 0; i < lyrics.length; i++) {
-      if (rawTime + lyricOffset + 0.08 >= lyrics[i].time) {
+      if (hookDisplayedTime + lyricOffset + 0.08 >= lyrics[i].time) {
         idx = i;
       } else {
         break;
       }
     }
     return idx;
-  }, [currentTrack?.lyrics, rawTime, lyricOffset]);
+  }, [currentTrack?.lyrics, hookDisplayedTime, lyricOffset]);
 
   useEffect(() => {
     if (!open || !showLyrics) return;
@@ -114,22 +116,11 @@ export function NowPlayingSheet({
 
   if (!open || !currentTrack) return null;
 
-  const displayedTime =
-    scrubState && scrubState.trackId === currentTrack.id ? scrubState.time : rawTime;
+  const displayedTime = hookDisplayedTime;
   const effectiveDuration = duration > 0 ? duration : currentTrack.duration ?? 0;
   const progressPct =
     effectiveDuration > 0 ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100)) : 0;
 
-  const commitScrub = () => {
-    if (!isScrubbingRef.current) return;
-    const target = scrubValueRef.current;
-    const wasScrubbingTrack = scrubTrackIdRef.current;
-    scrubTrackIdRef.current = null;
-    isScrubbingRef.current = false;
-    scrubValueRef.current = null;
-    if (target !== null) onSeek(target);
-    if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
-  };
   void commitScrub;
   const effectiveVolume = muted ? 0 : volume;
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
@@ -359,59 +350,15 @@ export function NowPlayingSheet({
                 try {
                   e.currentTarget.setPointerCapture(e.pointerId);
                 } catch {}
-                isScrubbingRef.current = true;
-                scrubValueRef.current = null;
-                scrubTrackIdRef.current = currentTrack.id;
+                startScrub();
               }}
               onChange={(e) => {
-                const val = parseFloat(e.target.value);
-                if (isScrubbingRef.current) {
-                  scrubValueRef.current = val;
-                  setScrubState({ trackId: currentTrack.id, time: val });
-                } else {
-                  onSeek(val);
-                }
+                updateScrub(parseFloat(e.target.value));
               }}
-              onPointerUp={(e) => {
-                if (!isScrubbingRef.current) return;
-                const target = scrubValueRef.current;
-                const wasScrubbingTrack = scrubTrackIdRef.current;
-                scrubTrackIdRef.current = null;
-                isScrubbingRef.current = false;
-                scrubValueRef.current = null;
-                if (target !== null) onSeek(target);
-                if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
-              }}
-              onPointerCancel={(e) => {
-                if (!isScrubbingRef.current) return;
-                const target = scrubValueRef.current;
-                const wasScrubbingTrack = scrubTrackIdRef.current;
-                scrubTrackIdRef.current = null;
-                isScrubbingRef.current = false;
-                scrubValueRef.current = null;
-                if (target !== null) onSeek(target);
-                if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
-              }}
-              onLostPointerCapture={(e) => {
-                if (!isScrubbingRef.current) return;
-                const target = scrubValueRef.current;
-                const wasScrubbingTrack = scrubTrackIdRef.current;
-                scrubTrackIdRef.current = null;
-                isScrubbingRef.current = false;
-                scrubValueRef.current = null;
-                if (target !== null) onSeek(target);
-                if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
-              }}
-              onBlur={(e) => {
-                if (!isScrubbingRef.current) return;
-                const target = scrubValueRef.current;
-                const wasScrubbingTrack = scrubTrackIdRef.current;
-                scrubTrackIdRef.current = null;
-                isScrubbingRef.current = false;
-                scrubValueRef.current = null;
-                if (target !== null) onSeek(target);
-                if (wasScrubbingTrack === currentTrack.id) setScrubState(null);
-              }}
+              onPointerUp={commitScrub}
+              onPointerCancel={commitScrub}
+              onLostPointerCapture={commitScrub}
+              onBlur={commitScrub}
               aria-label="Seek track position"
               className="sonora-range relative z-10 w-full touch-none"
             />

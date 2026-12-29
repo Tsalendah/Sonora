@@ -17,4 +17,17 @@ contextBridge.exposeInMainWorld('sonoraDesktop', {
   pickFolder: () => ipcRenderer.invoke('sonora:pick-folder'),
   restoreFolders: () => ipcRenderer.invoke('sonora:restore-folders'),
   clearFolders: () => ipcRenderer.invoke('sonora:clear-folders'),
+  downloadAndInstallUpdate: (url, fileName) =>
+    ipcRenderer.invoke('sonora:download-install-update', {url, fileName}),
+  onUpdateDownloadProgress: (handler) => {
+    const listener = (_event, data) => {
+      if (data && typeof data.progress === 'number') {
+        handler(data);
+      }
+    };
+    ipcRenderer.on('sonora:update-download-progress', listener);
+    return () => {
+      ipcRenderer.removeListener('sonora:update-download-progress', listener);
+    };
+  },
 });

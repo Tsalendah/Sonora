@@ -55,9 +55,12 @@ import { parseGraphicEq } from '@/lib/eq-import';
 import { searchOnlineCovers, type OnlineCoverCandidate } from '@/lib/cover';
 import {
   clearDesktopFolders,
+  downloadAndInstallDesktopUpdate,
   getDesktopSystemVolume,
   isDesktopWithFolders,
   isDesktopWithSystemVolume,
+  isDesktopWithUpdater,
+  onDesktopUpdateProgress,
   onDesktopVolumeChanged,
   pickDesktopFolder,
   restoreDesktopFolders,
@@ -67,6 +70,7 @@ import { fetchOnlineLyrics, getCachedLyrics, saveCachedLyrics } from '@/lib/lyri
 import {
   collectDroppedFiles,
   detectFormat,
+  downscaleCoverUrl,
   exportPlaylistToM3U8,
   extractDominantColor,
   getExtension,
@@ -171,7 +175,7 @@ function revokeTrackUrls(list: Track[]): void {
 }
 
 const IMPORT_CONCURRENCY = 6;
-const TRACK_PAGE_SIZE = 80;
+const TRACK_PAGE_SIZE = 40;
 
 const SORT_FIELDS_ORDER: SortField[] = [
   'title',
@@ -317,6 +321,7 @@ export function SonoraApp() {
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
   const [downloadingUpdate, setDownloadingUpdate] = useState(false);
   const [nowPlayingOpen, setNowPlayingOpen] = useState(false);
+  const [hiResCover, setHiResCover] = useState<{ trackId: string; url: string } | null>(null);
   const [sleepMode, setSleepMode] = useState<'off' | 'end-of-track' | 'timer'>('off');
   const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
   const [sleepRemainingSec, setSleepRemainingSec] = useState(0);
@@ -788,6 +793,59 @@ export function SonoraApp() {
   const currentTrack = useMemo(
     () => tracks.find((t) => t.id === currentTrackId) ?? null,
     [tracks, currentTrackId]
+  );
+
+  // Load full-resolution embedded cover only for the single track open in NowPlayingSheet
+  // on Electron desktop, then revoke it immediately when closed or switched.
+  useEffect(() => {
+    if (
+      !nowPlayingOpen ||
+      !isDesktopFolderApp ||
+      !currentTrack ||
+      (currentTrack.format !== 'MP3' && currentTrack.format !== 'FLAC') ||
+      !currentTrack.url.includes('/__sonora_media/') ||
+      Boolean(coverCache[currentTrack.key])
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let createdUrl: string | null = null;
+    const trackId = currentTrack.id;
+    const format = currentTrack.format;
+    const absUrl = new URL(currentTrack.url, window.location.origin).href;
+
+    fetch(absUrl, { headers: { Range: 'bytes=0-6291455' } })
+      .then((res) => (res.ok || res.status === 206 ? res.arrayBuffer() : null))
+      .then((buf) => {
+        if (!buf || cancelled) return null;
+        return format === 'MP3' ? parseId3v2(buf).coverUrl ?? null : parseFlac(buf).coverUrl ?? null;
+      })
+      .then((url) => {
+        if (!url) return;
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        createdUrl = url;
+        setHiResCover({ trackId, url });
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+        createdUrl = null;
+      }
+    };
+  }, [coverCache, currentTrack, isDesktopFolderApp, nowPlayingOpen]);
+
+  const nowPlayingTrack = useMemo(
+    () =>
+      currentTrack && hiResCover?.trackId === currentTrack.id
+        ? { ...currentTrack, coverUrl: hiResCover.url }
+        : currentTrack,
+    [currentTrack, hiResCover]
   );
 
   useEffect(() => {
@@ -1837,7 +1895,7 @@ export function SonoraApp() {
 
   const hydrateDesktopMetadata = useCallback(async (items: NativeTrackItem[], myGen: number) => {
     const existingByKey = new Map(tracksRef.current.map((tr) => [tr.key, tr]));
-    const batchSize = 4;
+    const batchSize = 1;
 
     for (let i = 0; i < items.length; i += batchSize) {
       if (importGenRef.current !== myGen) return;
@@ -1867,9 +1925,13 @@ export function SonoraApp() {
           const tagPromise = needsTags
             ? fetch(absUrl, { headers: { Range: 'bytes=0-6291455' } })
                 .then((res) => (res.ok || res.status === 206 ? res.arrayBuffer() : null))
-                .then((buf) => {
+                .then(async (buf) => {
                   if (!buf) return {};
-                  return format === 'MP3' ? parseId3v2(buf) : parseFlac(buf);
+                  const parsed = format === 'MP3' ? parseId3v2(buf) : parseFlac(buf);
+                  if (parsed.coverUrl) {
+                    parsed.coverUrl = await downscaleCoverUrl(parsed.coverUrl, 160);
+                  }
+                  return parsed;
                 })
                 .catch(() => ({}))
             : Promise.resolve({});
@@ -2417,33 +2479,69 @@ export function SonoraApp() {
           setDownloadingUpdate(false);
           setUpdateProgress(null);
         });
+    } else if (isDesktopWithUpdater()) {
+      const fileName = availableUpdate.apkName || 'sonora-update-setup-x64.exe';
+      setDownloadingUpdate(true);
+      setUpdateProgress(0);
+      void downloadAndInstallDesktopUpdate(targetUrl, fileName)
+        .then((result) => {
+          if (result.installPrompted === false) {
+            showToast(
+              language === 'id'
+                ? 'Selesai diunduh. Jalankan installer untuk memperbarui.'
+                : 'Downloaded. Run the installer to update.'
+            );
+          } else {
+            showToast(
+              language === 'id'
+                ? 'Update diunduh. Membuka installer...'
+                : 'Update downloaded. Opening installer...'
+            );
+          }
+        })
+        .catch(() => {
+          showToast(
+            language === 'id' ? 'Gagal mengunduh pembaruan' : 'Could not download update'
+          );
+        })
+        .finally(() => {
+          setDownloadingUpdate(false);
+          setUpdateProgress(null);
+        });
     } else {
       window.open(targetUrl, '_blank', 'noopener,noreferrer');
     }
-  }, [availableUpdate, downloadingUpdate, showToast]);
+  }, [availableUpdate, downloadingUpdate, language, showToast]);
 
   useEffect(() => {
-    if (!isNativeAndroid()) return;
-    let cleanupProgress: (() => void) | null = null;
-    let cleanupComplete: (() => void) | null = null;
-    let cancelled = false;
-    void onUpdateDownloadProgress((data) => {
-      if (!cancelled) setUpdateProgress(Math.max(0, Math.min(100, Math.round(data.progress))));
-    }).then((cleanup) => {
-      if (cancelled) cleanup();
-      else cleanupProgress = cleanup;
-    });
-    void onUpdateDownloadComplete(() => {
-      if (!cancelled) setUpdateProgress(100);
-    }).then((cleanup) => {
-      if (cancelled) cleanup();
-      else cleanupComplete = cleanup;
-    });
-    return () => {
-      cancelled = true;
-      cleanupProgress?.();
-      cleanupComplete?.();
-    };
+    if (isNativeAndroid()) {
+      let cleanupProgress: (() => void) | null = null;
+      let cleanupComplete: (() => void) | null = null;
+      let cancelled = false;
+      void onUpdateDownloadProgress((data) => {
+        if (!cancelled) setUpdateProgress(Math.max(0, Math.min(100, Math.round(data.progress))));
+      }).then((cleanup) => {
+        if (cancelled) cleanup();
+        else cleanupProgress = cleanup;
+      });
+      void onUpdateDownloadComplete(() => {
+        if (!cancelled) setUpdateProgress(100);
+      }).then((cleanup) => {
+        if (cancelled) cleanup();
+        else cleanupComplete = cleanup;
+      });
+      return () => {
+        cancelled = true;
+        cleanupProgress?.();
+        cleanupComplete?.();
+      };
+    }
+    if (isDesktopWithUpdater()) {
+      return onDesktopUpdateProgress((data) => {
+        setUpdateProgress(Math.max(0, Math.min(100, Math.round(data.progress))));
+      });
+    }
+    return undefined;
   }, []);
 
   // Drag & drop handlers
@@ -4870,7 +4968,7 @@ export function SonoraApp() {
       <NowPlayingSheet
         open={nowPlayingOpen}
         onClose={() => setNowPlayingOpen(false)}
-        currentTrack={currentTrack}
+        currentTrack={nowPlayingTrack}
         isPlaying={isPlaying}
         audioRef={audioRef}
         duration={duration}

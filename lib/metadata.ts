@@ -391,18 +391,65 @@ export function parseFlac(buffer: ArrayBuffer): ParsedTags {
   return tags;
 }
 
+export async function downscaleCoverUrl(sourceUrl: string, maxSize = 160): Promise<string> {
+  if (typeof window === 'undefined' || typeof createImageBitmap !== 'function') {
+    return sourceUrl;
+  }
+  let bitmap: ImageBitmap | null = null;
+  try {
+    const res = await fetch(sourceUrl);
+    if (!res.ok) return sourceUrl;
+    const blob = await res.blob();
+    bitmap = await createImageBitmap(blob);
+    const maxDim = Math.max(bitmap.width, bitmap.height);
+    if (maxDim <= maxSize || bitmap.width <= 0 || bitmap.height <= 0) {
+      return sourceUrl;
+    }
+    const scale = maxSize / maxDim;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return sourceUrl;
+    ctx.drawImage(bitmap, 0, 0, width, height);
+
+    const thumbBlob = await new Promise<Blob | null>((resolve) => {
+      canvas.toBlob(
+        (b) => {
+          if (b) {
+            resolve(b);
+            return;
+          }
+          canvas.toBlob((jpg) => resolve(jpg), 'image/jpeg', 0.82);
+        },
+        'image/webp',
+        0.82
+      );
+    });
+    if (!thumbBlob) return sourceUrl;
+    const thumbUrl = URL.createObjectURL(thumbBlob);
+    URL.revokeObjectURL(sourceUrl);
+    return thumbUrl;
+  } catch {
+    return sourceUrl;
+  } finally {
+    bitmap?.close();
+  }
+}
+
 export async function readAudioMetadata(file: File): Promise<ParsedTags> {
   const format = detectFormat(file.name);
   try {
     // Read up to first 6MB so embedded album art is captured without reading giant WAV/FLAC bodies
     const sliceSize = Math.min(file.size, 6 * 1024 * 1024);
     const buffer = await file.slice(0, sliceSize).arrayBuffer();
-    if (format === 'MP3') {
-      return parseId3v2(buffer);
+    const tags = format === 'MP3' ? parseId3v2(buffer) : format === 'FLAC' ? parseFlac(buffer) : {};
+    if (tags.coverUrl) {
+      tags.coverUrl = await downscaleCoverUrl(tags.coverUrl, 160);
     }
-    if (format === 'FLAC') {
-      return parseFlac(buffer);
-    }
+    return tags;
   } catch {
     // Fall back cleanly to filename parsing
   }

@@ -18,7 +18,7 @@ Get the latest Android APK (`.apk`) and Windows installer (`.exe`) from [GitHub 
 - **Browsing & queue:** Views for folder name / All Tracks, **Artists**, **Albums**, Favorites, Recently Played, and Playlists (`.m3u8` export), plus format filters, sorting, smart re-import, queue sync, reorder (up/down), and Clear Queue.
 - **Now Playing Sheet (mobile):** Full-screen player with **audio quality badge**, **cover swipe** (Next/Prev), and **inline synced/plain lyrics** toggle.
 - **Settings dialog:** Compact sidebar footer with Settings modal containing Language (`ID` / `EN`), **Min Import Length** (`All` / `15s+` / `30s+`), Backup/Restore JSON, and Clear Library.
-- **In-app update check:** Detects the latest GitHub Release on both Android (`.apk` download/install) and Windows Electron (`.exe` download).
+- **In-app update check:** Detects the latest GitHub Release on both Android (`.apk` download/install) and Windows Electron (`.exe` in-app download with progress and installer launch).
 - **Android native integration:** SAF recursive folder persistence, `ACTION_VIEW` **"Open with"**, foreground notification/MediaSession controls, hardware volume sync, **Delete from Device** confirmation, and Back button navigation.
 - **Windows desktop (Electron):** Persistent `app://sonora/` origin (preserves IndexedDB across restarts), **persistent recursive folder restore** (saved folder paths in `folders.json`, served via local byte-range streaming), single-instance lock, remembered window bounds, **Windows system volume sync** (CoreAudio COM bridge), and user data on `D:\Sonora Data` (override via `SONORA_DATA_DIR`, fallback to `%APPDATA%`).
 

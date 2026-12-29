@@ -1,4 +1,8 @@
-import type { NativeFolderResult } from './native-folder';
+import type {
+  NativeFolderResult,
+  UpdateDownloadProgress,
+  UpdateDownloadResult,
+} from './native-folder';
 
 interface SonoraDesktopBridge {
   getSystemVolume(): Promise<number | null>;
@@ -7,6 +11,8 @@ interface SonoraDesktopBridge {
   pickFolder?(): Promise<NativeFolderResult>;
   restoreFolders?(): Promise<NativeFolderResult>;
   clearFolders?(): Promise<{ ok: boolean }>;
+  downloadAndInstallUpdate?(url: string, fileName: string): Promise<UpdateDownloadResult>;
+  onUpdateDownloadProgress?(handler: (progress: UpdateDownloadProgress) => void): () => void;
 }
 
 declare global {
@@ -63,4 +69,27 @@ export function restoreDesktopFolders(): Promise<NativeFolderResult> {
 
 export function clearDesktopFolders(): Promise<{ ok: boolean }> {
   return window.sonoraDesktop!.clearFolders!();
+}
+
+export function isDesktopWithUpdater(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.sonoraDesktop?.downloadAndInstallUpdate === 'function'
+  );
+}
+
+export function downloadAndInstallDesktopUpdate(
+  url: string,
+  fileName: string
+): Promise<UpdateDownloadResult> {
+  return window.sonoraDesktop!.downloadAndInstallUpdate!(url, fileName);
+}
+
+export function onDesktopUpdateProgress(
+  handler: (progress: UpdateDownloadProgress) => void
+): () => void {
+  if (typeof window === 'undefined' || typeof window.sonoraDesktop?.onUpdateDownloadProgress !== 'function') {
+    return () => {};
+  }
+  return window.sonoraDesktop.onUpdateDownloadProgress(handler);
 }

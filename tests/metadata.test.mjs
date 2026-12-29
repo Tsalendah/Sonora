@@ -41,6 +41,10 @@ const {
   scanFolders,
   parseByteRange,
 } = require(path.join(rootDir, 'electron', 'desktop-folders.js'));
+const {
+  validateUpdateUrl,
+  sanitizeInstallerName,
+} = require(path.join(rootDir, 'electron', 'desktop-updater.js'));
 
 function encodeSynchsafe(n) {
   return [(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f];
@@ -261,4 +265,16 @@ test('desktop-folders persists unique dirs, scans recursively, and parses byte r
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('desktop-updater validates GitHub HTTPS URLs and sanitizes installer filenames', () => {
+  assert.ok(validateUpdateUrl('https://github.com/Tsalendah/Sonora/releases/download/v1.9.1/sonora.exe'));
+  assert.ok(validateUpdateUrl('https://objects.githubusercontent.com/abc/sonora.exe'));
+  assert.equal(validateUpdateUrl('http://github.com/Tsalendah/Sonora/releases/download/v1.9.1/sonora.exe'), null);
+  assert.equal(validateUpdateUrl('https://evil.example.com/sonora.exe'), null);
+  assert.equal(validateUpdateUrl('not-a-url'), null);
+
+  assert.equal(sanitizeInstallerName('../../sonora-v1.9.2-setup-x64.exe'), 'sonora-v1.9.2-setup-x64.exe');
+  assert.equal(sanitizeInstallerName('bad.msi'), 'sonora-update-setup-x64.exe');
+  assert.equal(sanitizeInstallerName(''), 'sonora-update-setup-x64.exe');
 });

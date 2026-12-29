@@ -15,6 +15,7 @@ const {
   scanFolders,
   handleMediaRequest,
 } = require('./desktop-folders');
+const {downloadAndLaunchUpdate} = require('./desktop-updater');
 
 const ROOT = path.join(__dirname, '..', 'out');
 const APP_SCHEME = 'app';
@@ -232,6 +233,21 @@ if (!gotSingleInstanceLock) {
         // Ignore write failures.
       }
       return {ok: true};
+    });
+
+    ipcMain.handle('sonora:download-install-update', async (_event, options) => {
+      const url = options && typeof options.url === 'string' ? options.url : '';
+      const fileName = options && typeof options.fileName === 'string' ? options.fileName : '';
+      return downloadAndLaunchUpdate(
+        url,
+        fileName,
+        (installerPath) => shell.openPath(installerPath),
+        (progress) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('sonora:update-download-progress', progress);
+          }
+        }
+      );
     });
 
     protocol.handle(APP_SCHEME, async (request) => {

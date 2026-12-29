@@ -13,11 +13,12 @@ import {
   Trash2,
   WandSparkles,
   ChevronRight,
+  Plus,
 } from 'lucide-react';
 import { useAudioTime } from '@/hooks/use-audio-time';
 import { EQ_LABELS, EQ_PRESETS, formatDb, formatTime } from '@/lib/constants';
 import { getCopy } from '@/lib/i18n';
-import type { DominantColor, EqPresetId, EqState, Language, RightTab, Track } from '@/lib/types';
+import type { DominantColor, EqPresetId, EqState, Language, RepeatMode, RightTab, SavedEqProfile, Track } from '@/lib/types';
 import { IEM_TARGETS } from '@/lib/iem-targets';
 import { CoverArt } from './CoverArt';
 import { cn } from '@/lib/utils';
@@ -35,7 +36,14 @@ interface RightPanelProps {
   onLoadLrcClick: () => void;
   fetchingLyrics: boolean;
   onFetchOnlineLyrics: () => void;
+  lyricOffset: number;
+  onLyricOffsetChange: (offset: number) => void;
   eq: EqState;
+  savedEqProfiles: SavedEqProfile[];
+  activeEqProfileId: string | null;
+  onSaveEqProfile: (name: string) => void;
+  onApplyEqProfile: (profile: SavedEqProfile) => void;
+  onDeleteEqProfile: (id: string) => void;
   onEqBandChange: (index: number, db: number) => void;
   onEqPreampChange: (db: number) => void;
   onEqPresetChange: (preset: EqPresetId) => void;
@@ -44,6 +52,7 @@ interface RightPanelProps {
   autoEqBusy: EqPresetId | null;
   onAutoEq: (presetId: 'auto-bass' | 'auto-treble' | 'auto-loudness') => void;
   queue: Track[];
+  repeat?: RepeatMode;
   onPlayTrack: (trackId: string) => void;
   onRemoveFromQueue: (trackId: string) => void;
   language: Language;
@@ -62,7 +71,14 @@ export function RightPanel({
   onLoadLrcClick,
   fetchingLyrics,
   onFetchOnlineLyrics,
+  lyricOffset,
+  onLyricOffsetChange,
   eq,
+  savedEqProfiles,
+  activeEqProfileId,
+  onSaveEqProfile,
+  onApplyEqProfile,
+  onDeleteEqProfile,
   onEqBandChange,
   onEqPreampChange,
   onEqPresetChange,
@@ -71,11 +87,14 @@ export function RightPanel({
   autoEqBusy,
   onAutoEq,
   queue,
+  repeat = 'off',
   onPlayTrack,
   onRemoveFromQueue,
   language,
 }: RightPanelProps) {
   const [eqDialogOpen, setEqDialogOpen] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileName, setProfileName] = useState('');
   const eqDialogOpenerRef = useRef<HTMLButtonElement | null>(null);
   const eqDialogPanelRef = useRef<HTMLDivElement | null>(null);
   const t = getCopy(language);
@@ -85,10 +104,13 @@ export function RightPanel({
     open && tab === 'lyrics' && Boolean(currentTrack?.lyrics?.length)
   );
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
-  const upNext = useMemo(
-    () => (currentTrack ? queue.filter((t) => t.id !== currentTrack.id) : queue),
-    [queue, currentTrack]
-  );
+  const upNext = useMemo(() => {
+    if (!currentTrack) return queue;
+    const currentIdx = queue.findIndex((t) => t.id === currentTrack.id);
+    if (currentIdx < 0) return queue.filter((t) => t.id !== currentTrack.id);
+    const after = queue.slice(currentIdx + 1);
+    return repeat === 'all' ? [...after, ...queue.slice(0, currentIdx)] : after;
+  }, [queue, currentTrack, repeat]);
 
   // Animated display values: ease toward eq.bands (and 0 when bypassed on the curve)
   // so preset switches, reset, and drags glide instead of snapping.
@@ -449,14 +471,14 @@ export function RightPanel({
     if (!lyrics || lyrics.length === 0) return -1;
     let idx = -1;
     for (let i = 0; i < lyrics.length; i++) {
-      if (currentTime + 0.08 >= lyrics[i].time) {
+      if (currentTime + lyricOffset + 0.08 >= lyrics[i].time) {
         idx = i;
       } else {
         break;
       }
     }
     return idx;
-  }, [currentTrack?.lyrics, currentTime]);
+  }, [currentTrack?.lyrics, currentTime, lyricOffset]);
 
   useEffect(() => {
     if (tab !== 'lyrics' || !open) return;
@@ -553,43 +575,80 @@ export function RightPanel({
             </div>
 
             {currentTrack?.lyrics && currentTrack.lyrics.length > 0 ? (
-              <div className="flex-1 overflow-y-auto px-4 py-10 space-y-1.5">
-                {currentTrack.lyrics.map((line, i) => {
-                  const active = i === activeLyricIndex;
-                  const past = activeLyricIndex >= 0 && i < activeLyricIndex;
-                  return (
+              <>
+                <div className="flex items-center justify-between gap-2 px-4 py-1.5 border-b border-[rgba(243,239,230,0.06)] bg-[#10100f]">
+                  <span className="text-[11px] font-mono text-[#9e978c]">{t.lyricOffset}</span>
+                  <div className="flex items-center gap-1">
                     <button
-                      key={`${line.time}-${i}`}
-                      ref={active ? activeLyricRef : null}
                       type="button"
-                      onClick={() => onSeek(line.time)}
-                      className={cn(
-                        'w-full text-left px-2.5 py-2 rounded-md border-l-2 transition-colors flex items-baseline gap-3 group hover:bg-[#1c1b18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
-                        active
-                          ? 'text-[#f3efe6] bg-[#1d1c19]'
-                          : past
-                            ? 'border-transparent text-[#9e978c] hover:text-[#f3efe6]'
-                            : 'border-transparent text-[#b8b1a6] hover:text-[#f3efe6]'
-                      )}
-                      style={active ? { borderLeftColor: accentCss } : undefined}
+                      onClick={() => onLyricOffsetChange(lyricOffset - 0.5)}
+                      aria-label="Delay lyrics by 0.5 seconds"
+                      className="min-h-[32px] sm:min-h-[26px] px-2 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.08)] font-mono text-[11px] tabular-nums text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                     >
-                      <span className="font-mono text-[10px] tabular-nums text-[#9e978c] shrink-0 w-9">
-                        {formatTime(line.time)}
-                      </span>
-                      <span
-                        className={cn(
-                          'text-sm leading-relaxed',
-                          active ? 'font-semibold' : 'font-normal'
-                        )}
-                      >
-                        {line.text}
-                      </span>
+                      -0.5s
                     </button>
-                  );
-                })}
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => onLyricOffsetChange(0)}
+                      title={t.resetOffset}
+                      aria-label={t.resetOffset}
+                      className={cn(
+                        'min-h-[32px] sm:min-h-[26px] min-w-[52px] px-2 rounded-md font-mono text-[11px] tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                        lyricOffset === 0
+                          ? 'text-[#9e978c] hover:text-[#f3efe6]'
+                          : 'bg-[#22211d] border border-[rgba(243,239,230,0.14)] text-[#f3efe6]'
+                      )}
+                    >
+                      {lyricOffset > 0 ? `+${lyricOffset.toFixed(1)}s` : `${lyricOffset.toFixed(1)}s`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onLyricOffsetChange(lyricOffset + 0.5)}
+                      aria-label="Advance lyrics by 0.5 seconds"
+                      className="min-h-[32px] sm:min-h-[26px] px-2 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.08)] font-mono text-[11px] tabular-nums text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                    >
+                      +0.5s
+                    </button>
+                  </div>
+                </div>
+                <div className="allow-select flex-1 overflow-y-auto px-4 py-10 space-y-1.5">
+                  {currentTrack.lyrics.map((line, i) => {
+                    const active = i === activeLyricIndex;
+                    const past = activeLyricIndex >= 0 && i < activeLyricIndex;
+                    return (
+                      <button
+                        key={`${line.time}-${i}`}
+                        ref={active ? activeLyricRef : null}
+                        type="button"
+                        onClick={() => onSeek(Math.max(0, line.time - lyricOffset))}
+                        className={cn(
+                          'w-full text-left px-2.5 py-2 rounded-md border-l-2 transition-colors flex items-baseline gap-3 group hover:bg-[#1c1b18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                          active
+                            ? 'text-[#f3efe6] bg-[#1d1c19]'
+                            : past
+                              ? 'border-transparent text-[#9e978c] hover:text-[#f3efe6]'
+                              : 'border-transparent text-[#b8b1a6] hover:text-[#f3efe6]'
+                        )}
+                        style={active ? { borderLeftColor: accentCss } : undefined}
+                      >
+                        <span className="font-mono text-[10px] tabular-nums text-[#9e978c] shrink-0 w-9">
+                          {formatTime(line.time)}
+                        </span>
+                        <span
+                          className={cn(
+                            'text-sm leading-relaxed',
+                            active ? 'font-semibold' : 'font-normal'
+                          )}
+                        >
+                          {line.text}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
             ) : currentTrack?.plainLyrics ? (
-              <div className="flex-1 overflow-y-auto px-4 py-6">
+              <div className="allow-select flex-1 overflow-y-auto px-4 py-6">
                 <p className="text-[11px] font-mono text-[#9e978c] mb-4">
                   {t.plainLyricsLabel}
                 </p>
@@ -703,6 +762,103 @@ export function RightPanel({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Saved custom EQ profiles */}
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <span className="text-[11px] font-medium text-[#9e978c]">{t.eqProfiles}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSavingProfile((v) => !v);
+                      setProfileName('');
+                    }}
+                    className="inline-flex items-center gap-1 min-h-[30px] sm:min-h-[24px] px-2 rounded-md text-[11px] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    <span>{t.saveProfile}</span>
+                  </button>
+                </div>
+
+                {savingProfile && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const trimmed = profileName.trim();
+                      if (!trimmed) return;
+                      onSaveEqProfile(trimmed);
+                      setProfileName('');
+                      setSavingProfile(false);
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      autoFocus
+                      type="text"
+                      value={profileName}
+                      onChange={(e) => setProfileName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setSavingProfile(false);
+                          setProfileName('');
+                        }
+                      }}
+                      placeholder={t.profileNamePlaceholder}
+                      maxLength={36}
+                      className="flex-1 min-w-0 h-9 sm:h-8 px-2.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.16)] text-xs text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!profileName.trim()}
+                      className="min-h-[36px] sm:min-h-[32px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white disabled:opacity-45 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+                    >
+                      {t.saveProfile}
+                    </button>
+                  </form>
+                )}
+
+                {savedEqProfiles.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {savedEqProfiles.map((profile) => {
+                      const active = activeEqProfileId === profile.id && eq.preset === 'custom';
+                      return (
+                        <div
+                          key={profile.id}
+                          className={cn(
+                            'inline-flex items-center rounded-full border text-xs transition-colors overflow-hidden',
+                            active
+                              ? 'bg-[#f3efe6] text-[#0e0e0d] border-[#f3efe6] font-medium'
+                              : 'bg-[#1a1916] border-[rgba(243,239,230,0.1)] text-[#b8b1a6]'
+                          )}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onApplyEqProfile(profile)}
+                            className="min-h-[34px] sm:min-h-[28px] pl-3 pr-1.5 truncate max-w-[160px] hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#f3efe6]/70"
+                            style={active ? { color: '#0e0e0d' } : undefined}
+                          >
+                            {profile.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteEqProfile(profile.id)}
+                            aria-label={`Delete EQ profile ${profile.name}`}
+                            className={cn(
+                              'min-h-[34px] sm:min-h-[28px] px-1.5 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#f3efe6]/70',
+                              active
+                                ? 'text-[#0e0e0d]/70 hover:text-[#0e0e0d]'
+                                : 'text-[#9e978c] hover:text-rose-300'
+                            )}
+                          >
+                            <X className="h-3 w-3" aria-hidden="true" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Equalizer presets: opens the AutoEQ / IEM targets dialog */}

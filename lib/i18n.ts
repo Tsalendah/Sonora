@@ -21,6 +21,18 @@ export interface Copy {
   updateAvailable: (version: string) => string;
   downloadApk: string;
   clearLibrary: string;
+  deleteFromLibrary: string;
+  deleteFromDevice: string;
+  deleteConfirmTitle: string;
+  deleteConfirmDesc: (title: string) => string;
+  deleteConfirmPermanent: string;
+  deleteConfirmHint: string;
+  cancel: string;
+  delete: string;
+  deletedToast: (title: string) => string;
+  deletedDeviceToast: (title: string) => string;
+  deleteFailedToast: string;
+  reimportToPlay: string;
 
   // Header, search & sort
   menu: string;
@@ -110,6 +122,42 @@ export interface Copy {
   audioSpectrum: string;
   bars: string;
   wave: string;
+  eqProfiles: string;
+  saveProfile: string;
+  profileNamePlaceholder: string;
+  profileSavedToast: (name: string) => string;
+  profileDeletedToast: (name: string) => string;
+  lyricOffset: string;
+  resetOffset: string;
+  backupData: string;
+  restoreData: string;
+  backupExportedToast: string;
+  backupRestoredToast: (playlists: number, favorites: number, profiles: number) => string;
+  backupInvalidToast: string;
+  trackInfo: string;
+  trackCover: string;
+  removeFromPlaylist: string;
+  moreActions: string;
+  noCoverArt: string;
+  downloadCover: string;
+  close: string;
+  infoFileName: string;
+  infoFileSize: string;
+  infoBitrate: string;
+  infoSampleRate: string;
+  infoLyrics: string;
+  infoMediaStatus: string;
+  mediaReady: string;
+  mediaNeedsReimport: string;
+  lyricsSyncedLabel: string;
+  lyricsPlainLabel: string;
+  lyricsNoneLabel: string;
+  searchCoverOnline: string;
+  searchingCover: string;
+  noCoverFound: string;
+  coverSearchFailed: string;
+  coverAppliedToast: string;
+  selectCoverHint: string;
 }
 
 const EN: Copy = {
@@ -132,6 +180,18 @@ const EN: Copy = {
   updateAvailable: (v) => `Update v${v} available`,
   downloadApk: 'Download APK',
   clearLibrary: 'Clear Library',
+  deleteFromLibrary: 'Delete from Library',
+  deleteFromDevice: 'Delete from Device',
+  deleteConfirmTitle: 'Delete this track?',
+  deleteConfirmDesc: (title) => `"${title}" will be removed from your Sonora library. The file stays on your device.`,
+  deleteConfirmPermanent: 'Delete permanently from device?',
+  deleteConfirmHint: 'This cannot be undone.',
+  cancel: 'Cancel',
+  delete: 'Delete',
+  deletedToast: (title) => `Removed "${title}" from library`,
+  deletedDeviceToast: (title) => `Deleted "${title}" from device`,
+  deleteFailedToast: 'Could not delete the file',
+  reimportToPlay: 'Re-import this folder to play this track',
 
   menu: 'Menu',
   exportM3u8: 'Export .m3u8',
@@ -226,6 +286,42 @@ const EN: Copy = {
   audioSpectrum: 'Audio Spectrum',
   bars: 'Bars',
   wave: 'Wave',
+  eqProfiles: 'Profiles',
+  saveProfile: 'Save',
+  profileNamePlaceholder: 'Profile name (e.g. Zero 2)...',
+  profileSavedToast: (name) => `Saved EQ profile "${name}"`,
+  profileDeletedToast: (name) => `Deleted EQ profile "${name}"`,
+  lyricOffset: 'Offset',
+  resetOffset: 'Reset offset',
+  backupData: 'Backup',
+  restoreData: 'Restore',
+  backupExportedToast: 'Backup JSON downloaded',
+  backupRestoredToast: (p, f, e) => `Restored: ${p} playlists, ${f} favorites, ${e} EQ profiles`,
+  backupInvalidToast: 'Invalid backup file',
+  trackInfo: 'Info',
+  trackCover: 'Cover',
+  removeFromPlaylist: 'Remove from playlist',
+  moreActions: 'More actions',
+  noCoverArt: 'No cover art embedded',
+  downloadCover: 'Download Cover',
+  close: 'Close',
+  infoFileName: 'File name',
+  infoFileSize: 'File size',
+  infoBitrate: 'Bitrate',
+  infoSampleRate: 'Sample rate',
+  infoLyrics: 'Lyrics',
+  infoMediaStatus: 'Status',
+  mediaReady: 'Ready to play',
+  mediaNeedsReimport: 'Needs re-import',
+  lyricsSyncedLabel: 'Synced',
+  lyricsPlainLabel: 'Plain text',
+  lyricsNoneLabel: 'None',
+  searchCoverOnline: 'Search Online',
+  searchingCover: 'Searching...',
+  noCoverFound: 'No matching covers found online',
+  coverSearchFailed: 'Could not search covers online',
+  coverAppliedToast: 'Cover art updated',
+  selectCoverHint: 'Pick a cover below',
 };
 
 const ID: Copy = {
@@ -248,6 +344,18 @@ const ID: Copy = {
   updateAvailable: (v) => `Update v${v} tersedia`,
   downloadApk: 'Unduh APK',
   clearLibrary: 'Hapus Pustaka',
+  deleteFromLibrary: 'Hapus dari Library',
+  deleteFromDevice: 'Hapus dari Perangkat',
+  deleteConfirmTitle: 'Hapus lagu ini?',
+  deleteConfirmDesc: (title) => `"${title}" akan dihapus dari library Sonora. File tetap ada di perangkat kamu.`,
+  deleteConfirmPermanent: 'Hapus permanen dari perangkat?',
+  deleteConfirmHint: 'Tindakan ini tidak bisa dibatalkan.',
+  cancel: 'Batal',
+  delete: 'Hapus',
+  deletedToast: (title) => `"${title}" dihapus dari library`,
+  deletedDeviceToast: (title) => `"${title}" dihapus dari perangkat`,
+  deleteFailedToast: 'Gagal menghapus file',
+  reimportToPlay: 'Impor ulang folder ini untuk memutar lagu',
 
   menu: 'Menu',
   exportM3u8: 'Ekspor .m3u8',
@@ -342,6 +450,42 @@ const ID: Copy = {
   audioSpectrum: 'Spektrum Audio',
   bars: 'Batang',
   wave: 'Gelombang',
+  eqProfiles: 'Profil EQ',
+  saveProfile: 'Simpan',
+  profileNamePlaceholder: 'Nama profil (mis. Zero 2)...',
+  profileSavedToast: (name) => `Profil EQ "${name}" disimpan`,
+  profileDeletedToast: (name) => `Profil EQ "${name}" dihapus`,
+  lyricOffset: 'Offset',
+  resetOffset: 'Reset offset',
+  backupData: 'Backup',
+  restoreData: 'Restore',
+  backupExportedToast: 'Backup JSON berhasil diunduh',
+  backupRestoredToast: (p, f, e) => `Dipulihkan: ${p} playlist, ${f} favorit, ${e} profil EQ`,
+  backupInvalidToast: 'File backup tidak valid',
+  trackInfo: 'Info',
+  trackCover: 'Cover',
+  removeFromPlaylist: 'Hapus dari playlist',
+  moreActions: 'Opsi lainnya',
+  noCoverArt: 'Tidak ada cover art di file ini',
+  downloadCover: 'Unduh Cover',
+  close: 'Tutup',
+  infoFileName: 'Nama file',
+  infoFileSize: 'Ukuran file',
+  infoBitrate: 'Bitrate',
+  infoSampleRate: 'Sample rate',
+  infoLyrics: 'Lirik',
+  infoMediaStatus: 'Status',
+  mediaReady: 'Siap diputar',
+  mediaNeedsReimport: 'Perlu impor ulang',
+  lyricsSyncedLabel: 'Sinkron',
+  lyricsPlainLabel: 'Teks biasa',
+  lyricsNoneLabel: 'Tidak ada',
+  searchCoverOnline: 'Cari Online',
+  searchingCover: 'Mencari...',
+  noCoverFound: 'Cover tidak ditemukan secara online',
+  coverSearchFailed: 'Gagal mencari cover online',
+  coverAppliedToast: 'Cover art diperbarui',
+  selectCoverHint: 'Pilih cover di bawah',
 };
 
 export function getCopy(language: Language): Copy {

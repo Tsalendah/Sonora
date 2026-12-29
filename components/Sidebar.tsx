@@ -11,6 +11,7 @@ import {
   Plus,
   Trash2,
   Download,
+  Upload,
   X,
   RefreshCw,
   ArrowUpCircle,
@@ -28,6 +29,7 @@ interface SidebarProps {
   favoriteCount: number;
   recentCount: number;
   playlists: Playlist[];
+  libraryLabel?: string | null;
   onImportFiles: () => void;
   onImportFolder: () => void;
   onRescanFolders?: () => void;
@@ -35,6 +37,8 @@ interface SidebarProps {
   onCreatePlaylist: (name: string) => void;
   onDeletePlaylist: (id: string) => void;
   onExportPlaylist: (playlist: Playlist) => void;
+  onExportBackup: () => void;
+  onImportBackup: () => void;
   onClearLibrary: () => void;
   appVersion?: string | null;
   checkingUpdate?: boolean;
@@ -56,6 +60,7 @@ export function Sidebar({
   favoriteCount,
   recentCount,
   playlists,
+  libraryLabel,
   onImportFiles,
   onImportFolder,
   onRescanFolders,
@@ -63,6 +68,8 @@ export function Sidebar({
   onCreatePlaylist,
   onDeletePlaylist,
   onExportPlaylist,
+  onExportBackup,
+  onImportBackup,
   onClearLibrary,
   appVersion,
   checkingUpdate,
@@ -90,7 +97,7 @@ export function Sidebar({
   };
 
   const navItems: Array<{ id: NavView; label: string; count: number; icon: typeof Library }> = [
-    { id: 'all', label: t.allTracks, count: totalTracks, icon: Library },
+    { id: 'all', label: libraryLabel || t.allTracks, count: totalTracks, icon: Library },
     { id: 'favorites', label: t.favorites, count: favoriteCount, icon: Heart },
     { id: 'recent', label: t.recent, count: recentCount, icon: Clock },
     { id: 'playlists', label: t.playlists, count: playlists.length, icon: ListMusic },
@@ -358,6 +365,31 @@ export function Sidebar({
             </button>
           </div>
         )}
+
+        <div className="grid grid-cols-2 gap-1.5 px-1">
+          <button
+            type="button"
+            onClick={() => {
+              onExportBackup();
+              onCloseMobile();
+            }}
+            className="flex items-center justify-center gap-1.5 min-h-[38px] lg:min-h-[30px] px-2 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.08)] text-[11px] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+          >
+            <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t.backupData}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onImportBackup();
+              onCloseMobile();
+            }}
+            className="flex items-center justify-center gap-1.5 min-h-[38px] lg:min-h-[30px] px-2 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.08)] text-[11px] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+          >
+            <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t.restoreData}</span>
+          </button>
+        </div>
 
         {onCheckForUpdate && (
           <button

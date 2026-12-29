@@ -22,6 +22,7 @@ import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import androidx.activity.result.ActivityResult;
@@ -98,6 +99,9 @@ public class SonoraFolderPlugin extends Plugin {
     private static final Set<String> IN_FLIGHT_META = ConcurrentHashMap.newKeySet();
     private static volatile SonoraFolderPlugin activeInstance;
     private static volatile Intent lastPlaybackIntent;
+    private static volatile Uri pendingOpenAudioUri;
+    private static volatile String pendingOpenAudioMime;
+    private static final Object openAudioLock = new Object();
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final ExecutorService metaExecutor = Executors.newSingleThreadExecutor();
@@ -205,6 +209,154 @@ public class SonoraFolderPlugin extends Plugin {
         if (plugin == null || !plugin.hasListeners("backButton")) return false;
         plugin.notifyListeners("backButton", new JSObject());
         return true;
+    }
+
+    public static void handleOpenIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        Uri uri = intent.getData();
+        if (uri == null) return;
+        String scheme = uri.getScheme();
+        if (!"content".equalsIgnoreCase(scheme) && !"file".equalsIgnoreCase(scheme)) return;
+
+        String mime = intent.getType();
+        SonoraFolderPlugin plugin = activeInstance;
+        if (plugin != null && plugin.hasListeners("openAudioTrack")) {
+            plugin.resolveAndEmitOpenAudio(uri, mime);
+        } else {
+            synchronized (openAudioLock) {
+                pendingOpenAudioUri = uri;
+                pendingOpenAudioMime = mime;
+            }
+        }
+    }
+
+    @PluginMethod
+    public void consumePendingOpenAudio(PluginCall call) {
+        final Uri uri;
+        final String mime;
+        synchronized (openAudioLock) {
+            uri = pendingOpenAudioUri;
+            mime = pendingOpenAudioMime;
+            pendingOpenAudioUri = null;
+            pendingOpenAudioMime = null;
+        }
+        if (uri == null) {
+            JSObject res = new JSObject();
+            res.put("found", false);
+            call.resolve(res);
+            return;
+        }
+        final Context ctx = getContext().getApplicationContext();
+        try {
+            executor.execute(() -> {
+                JSObject item = buildOpenAudioTrack(ctx, uri, mime);
+                JSObject res = new JSObject();
+                if (item != null) {
+                    res.put("found", true);
+                    res.put("track", item);
+                } else {
+                    res.put("found", false);
+                }
+                call.resolve(res);
+            });
+        } catch (RejectedExecutionException ignored) {
+            JSObject res = new JSObject();
+            res.put("found", false);
+            call.resolve(res);
+        }
+    }
+
+    private void resolveAndEmitOpenAudio(Uri uri, String intentMime) {
+        final Context ctx = getContext().getApplicationContext();
+        try {
+            executor.execute(() -> {
+                JSObject item = buildOpenAudioTrack(ctx, uri, intentMime);
+                if (item != null) {
+                    JSObject payload = new JSObject();
+                    payload.put("track", item);
+                    notifyListeners("openAudioTrack", payload);
+                }
+            });
+        } catch (RejectedExecutionException ignored) {
+        }
+    }
+
+    private JSObject buildOpenAudioTrack(Context ctx, Uri uri, String intentMime) {
+        ContentResolver resolver = ctx.getContentResolver();
+        String fileName = null;
+        long size = 0L;
+
+        if ("content".equalsIgnoreCase(uri.getScheme())) {
+            try {
+                String[] proj = new String[] {
+                    OpenableColumns.DISPLAY_NAME,
+                    OpenableColumns.SIZE
+                };
+                try (Cursor cursor = resolver.query(uri, proj, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst()) {
+                        int nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                        int sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                            fileName = cursor.getString(nameIdx);
+                        }
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            size = cursor.getLong(sizeIdx);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            if (size <= 0L) {
+                try (ParcelFileDescriptor pfd = resolver.openFileDescriptor(uri, "r")) {
+                    if (pfd != null) {
+                        long st = pfd.getStatSize();
+                        if (st > 0L) size = st;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } else if ("file".equalsIgnoreCase(uri.getScheme()) && uri.getPath() != null) {
+            File f = new File(uri.getPath());
+            fileName = f.getName();
+            if (f.exists()) size = f.length();
+        }
+
+        if (fileName == null || fileName.trim().isEmpty()) {
+            String seg = uri.getLastPathSegment();
+            fileName = (seg != null && !seg.trim().isEmpty()) ? seg.trim() : "audio_track";
+            int slash = fileName.lastIndexOf('/');
+            if (slash >= 0) fileName = fileName.substring(slash + 1);
+            int colon = fileName.lastIndexOf(':');
+            if (colon >= 0) fileName = fileName.substring(colon + 1);
+        }
+
+        String ext = getExtension(fileName);
+        String resolvedMime = resolveAudioMime(ext, intentMime);
+        if (!isSupportedAudio(ext, resolvedMime)) {
+            if (intentMime != null && (intentMime.toLowerCase(Locale.ROOT).contains("flac")
+                || intentMime.toLowerCase(Locale.ROOT).contains("ogg"))) {
+                resolvedMime = intentMime;
+            } else {
+                return null;
+            }
+        }
+
+        String id = sha256Hex(fileName.toLowerCase(Locale.ROOT) + "::" + size).substring(0, 24);
+        MEDIA_MAP.put(id, new MediaEntry(uri, resolvedMime, size));
+
+        JSObject item = new JSObject();
+        item.put("fileName", fileName);
+        item.put("size", size);
+        item.put("url", MEDIA_PREFIX + id);
+
+        File coverDir = new File(ctx.getCacheDir(), COVER_DIR_NAME);
+        if (!coverDir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            coverDir.mkdirs();
+        }
+        extractAndAttachMetadata(resolver, coverDir, uri, item);
+        return item;
     }
 
     @PluginMethod
@@ -569,6 +721,54 @@ public class SonoraFolderPlugin extends Plugin {
                 }
             } catch (Throwable t) {
                 call.reject("Failed to restore saved folders: " + t.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void deleteTrack(PluginCall call) {
+        String mediaUrl = call.getString("url");
+        if (mediaUrl != null && !mediaUrl.startsWith(MEDIA_PREFIX)) {
+            int idx = mediaUrl.indexOf(MEDIA_PREFIX);
+            if (idx >= 0) {
+                mediaUrl = mediaUrl.substring(idx);
+            }
+        }
+        if (mediaUrl == null || mediaUrl.isEmpty() || !mediaUrl.startsWith(MEDIA_PREFIX)) {
+            call.reject("url must be a Sonora media url");
+            return;
+        }
+        final String id = mediaUrl.substring(MEDIA_PREFIX.length());
+        final MediaEntry entry = MEDIA_MAP.get(id);
+        if (entry == null) {
+            call.reject("Track is not loaded in this session");
+            return;
+        }
+        final Context appCtx = getContext().getApplicationContext();
+        executor.execute(() -> {
+            boolean deleted = false;
+            String error = null;
+            try {
+                final Uri uri = entry.uri;
+                if (DocumentsContract.isDocumentUri(appCtx, uri)) {
+                    deleted = appCtx.getContentResolver().delete(uri, null, null) > 0;
+                } else {
+                    String path = uri.getPath();
+                    deleted = "file".equals(uri.getScheme()) && path != null && new File(path).delete();
+                }
+            } catch (Throwable t) {
+                error = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            }
+            if (deleted) {
+                MEDIA_MAP.remove(id);
+            }
+            JSObject res = new JSObject();
+            res.put("ok", deleted);
+            if (error != null) res.put("error", error);
+            if (deleted) {
+                call.resolve(res);
+            } else {
+                call.reject("Could not delete file" + (error != null ? ": " + error : ""));
             }
         });
     }
@@ -1065,6 +1265,8 @@ public class SonoraFolderPlugin extends Plugin {
 
         JSArray tracks = new JSArray();
         JSArray lyrics = new JSArray();
+        JSArray folderNames = new JSArray();
+        Set<String> seenFolderNames = new HashSet<>();
         List<PendingMeta> pending = new ArrayList<>();
         Set<String> seenIds = new HashSet<>();
         String[] rootError = new String[1];
@@ -1078,6 +1280,10 @@ public class SonoraFolderPlugin extends Plugin {
                     rootError[0] = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
                 }
                 continue;
+            }
+            String folderName = extractFolderName(rootDocId);
+            if (folderName != null && !folderName.isEmpty() && seenFolderNames.add(folderName)) {
+                folderNames.put(folderName);
             }
             scanDirectoryFast(
                 resolver,
@@ -1098,10 +1304,24 @@ public class SonoraFolderPlugin extends Plugin {
         payload.put("cancelled", false);
         payload.put("tracks", tracks);
         payload.put("lyrics", lyrics);
+        payload.put("folderNames", folderNames);
         if (tracks.length() == 0 && rootError[0] != null) {
             payload.put("error", rootError[0]);
         }
         return new ScanOutcome(payload, pending);
+    }
+
+    private static String extractFolderName(String docId) {
+        if (docId == null || docId.isEmpty()) return null;
+        int colonIdx = docId.lastIndexOf(':');
+        String rel = colonIdx >= 0 ? docId.substring(colonIdx + 1) : docId;
+        while (rel.endsWith("/") && rel.length() > 1) {
+            rel = rel.substring(0, rel.length() - 1);
+        }
+        int slashIdx = rel.lastIndexOf('/');
+        String name = slashIdx >= 0 ? rel.substring(slashIdx + 1) : rel;
+        name = name.trim();
+        return name.isEmpty() || "/".equals(name) ? null : name;
     }
 
     private void scanDirectoryFast(

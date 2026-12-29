@@ -1,5 +1,6 @@
 package com.tsalendah.sonora;
 
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.webkit.WebResourceRequest;
@@ -39,6 +40,15 @@ public class MainActivity extends BridgeActivity {
                 }
             });
         }
+
+        SonoraFolderPlugin.handleOpenIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        SonoraFolderPlugin.handleOpenIntent(intent);
     }
 
     @Override

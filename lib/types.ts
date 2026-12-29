@@ -69,6 +69,14 @@ export interface EqState {
   bypass: boolean;
 }
 
+export interface SavedEqProfile {
+  id: string;
+  name: string;
+  bands: number[];
+  preamp: number;
+  createdAt: number;
+}
+
 export type NavView = 'all' | 'favorites' | 'recent' | 'playlists' | `playlist:${string}`;
 export type RightTab = 'lyrics' | 'equalizer' | 'queue';
 export type SortField = 'title' | 'artist' | 'album' | 'fileName' | 'duration' | 'format' | 'addedAt';

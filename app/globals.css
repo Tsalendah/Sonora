@@ -121,3 +121,18 @@ input[type="range"].sonora-range::-moz-range-thumb {
     scroll-behavior: auto !important;
   }
 }
+
+.no-touch-callout {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.no-touch-callout input,
+.no-touch-callout textarea,
+.no-touch-callout [contenteditable="true"],
+.allow-select {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}

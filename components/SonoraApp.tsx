@@ -13,7 +13,11 @@ import {
   Upload,
   FolderOpen,
   FileAudio,
-  ListPlus,
+  MoreVertical,
+  Info,
+  Image as ImageIcon,
+  Disc3,
+  Globe,
   Trash2,
   Download,
   Plus,
@@ -32,8 +36,20 @@ import {
   formatTime,
 } from '@/lib/constants';
 import { audioEngine } from '@/lib/audio-engine';
+import {
+  MIGRATED_LOCAL_KEYS,
+  clearTrackRecords,
+  fromStoredTrack,
+  loadLibrarySnapshot,
+  removeTrackRecords,
+  savePlaylists as savePlaylistsToDb,
+  saveSetting,
+  saveTracks as saveTracksToDb,
+  toStoredTrack,
+} from '@/lib/db';
 import { IEM_TARGETS } from '@/lib/iem-targets';
 import { getCopy } from '@/lib/i18n';
+import { searchOnlineCovers, type OnlineCoverCandidate } from '@/lib/cover';
 import { fetchOnlineLyrics, getCachedLyrics, saveCachedLyrics } from '@/lib/lyrics';
 import {
   collectDroppedFiles,
@@ -52,6 +68,8 @@ import {
 import {
   checkNativeAppUpdate,
   clearNativeFolders,
+  consumePendingOpenAudio,
+  deleteNativeTrack,
   downloadAndInstallNativeUpdate,
   getNativeAppInfo,
   getNativeSystemVolume,
@@ -60,6 +78,7 @@ import {
   onNativeBackButton,
   onNativeFolderImported,
   onNativeMetadataBatch,
+  onNativeOpenAudioTrack,
   onNativePlaybackAction,
   onNativeVolumeChanged,
   onUpdateDownloadComplete,
@@ -72,6 +91,7 @@ import {
   type AppUpdateInfo,
   type NativeFolderResult,
   type NativeMetadataUpdate,
+  type NativeTrackItem,
 } from '@/lib/native-folder';
 import type {
   AudioFormat,
@@ -83,6 +103,7 @@ import type {
   Playlist,
   RepeatMode,
   RightTab,
+  SavedEqProfile,
   SortDir,
   SortField,
   Track,
@@ -147,11 +168,51 @@ const SORT_FIELDS_ORDER: SortField[] = [
 ];
 const VALID_SORT_FIELDS = new Set<string>(SORT_FIELDS_ORDER);
 
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '-';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function isValidEqBands(bands: unknown): bands is number[] {
+  return (
+    Array.isArray(bands) &&
+    bands.length === 10 &&
+    bands.every((v) => typeof v === 'number' && Number.isFinite(v))
+  );
+}
+
+function mergeImportedTracks(prev: Track[], incoming: Track[]): Track[] {
+  const incomingByKey = new Map(incoming.map((tr) => [tr.key, tr]));
+  const replacedKeys = new Set<string>();
+  const replaced = prev.map((tr) => {
+    if (!tr.url && incomingByKey.has(tr.key)) {
+      replacedKeys.add(tr.key);
+      const next = incomingByKey.get(tr.key)!;
+      const hasIncomingLyrics = Boolean(next.lyrics?.length || next.plainLyrics);
+      if (!hasIncomingLyrics && (tr.lyrics?.length || tr.plainLyrics)) {
+        return {
+          ...next,
+          lyrics: tr.lyrics,
+          plainLyrics: tr.plainLyrics,
+          lyricsFileName: tr.lyricsFileName,
+        };
+      }
+      return next;
+    }
+    return tr;
+  });
+  const appended = incoming.filter((tr) => !replacedKeys.has(tr.key));
+  return [...replaced, ...appended];
+}
+
 export function SonoraApp() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const lrcInputRef = useRef<HTMLInputElement | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
   const tracksRef = useRef<Track[]>([]);
   const currentTrackIdRef = useRef<string | null>(null);
 
@@ -175,6 +236,10 @@ export function SonoraApp() {
     bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     preamp: 0,
   });
+  const [savedEqProfiles, setSavedEqProfiles] = useState<SavedEqProfile[]>([]);
+  const [activeEqProfileId, setActiveEqProfileId] = useState<string | null>(null);
+  const [lyricsOffsets, setLyricsOffsets] = useState<Record<string, number>>({});
+  const [folderNames, setFolderNames] = useState<string[]>([]);
   const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>('bars');
 
   // UI state
@@ -194,6 +259,17 @@ export function SonoraApp() {
   const [importing, setImporting] = useState(false);
   const [extractedAccent, setExtractedAccent] = useState<DominantColor>(DEFAULT_ACCENT);
   const [playlistMenuTrackId, setPlaylistMenuTrackId] = useState<string | null>(null);
+  const [infoTrack, setInfoTrack] = useState<Track | null>(null);
+  const [coverTrack, setCoverTrack] = useState<Track | null>(null);
+  const [coverCache, setCoverCache] = useState<Record<string, string>>({});
+  const [searchingCover, setSearchingCover] = useState(false);
+  const [coverCandidates, setCoverCandidates] = useState<OnlineCoverCandidate[]>([]);
+  const [coverSearchError, setCoverSearchError] = useState<string | null>(null);
+  const [coverSearchDone, setCoverSearchDone] = useState(false);
+  const coverCacheRef = useRef<Record<string, string>>({});
+  const coverAbortRef = useRef<AbortController | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ track: Track; fromDevice: boolean } | null>(null);
+  const [deletingTrack, setDeletingTrack] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -220,6 +296,7 @@ export function SonoraApp() {
   const dragCounterRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
   const hydratedRef = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
   const playedInShuffleRef = useRef<Set<string>>(new Set());
   const importGenRef = useRef(0);
   const activeImportsRef = useRef(0);
@@ -252,77 +329,149 @@ export function SonoraApp() {
     lyricsAbortRef.current?.abort();
   }, [currentTrackId]);
 
+  useEffect(() => {
+    coverCacheRef.current = coverCache;
+  }, [coverCache]);
+
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2800);
   }, []);
 
-  // Hydrate persisted state from localStorage on mount & adapt right panel on smaller screens
+  // Hydrate persisted state from IndexedDB (migrating from localStorage on first run),
+  // then restore any previously-imported tracks as "stale" rows the user can re-import.
   useEffect(() => {
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      const savedEq = safeReadJson<EqState | null>(STORAGE_KEYS.eq, null);
-      if (savedEq && Array.isArray(savedEq.bands) && savedEq.bands.length === 10) {
-        setEq(savedEq);
-        audioEngine.applyEq(savedEq);
-      }
-      const savedCustom = safeReadJson<{ bands: number[]; preamp: number } | null>(
-        STORAGE_KEYS.customEq,
-        null
-      );
-      if (savedCustom && Array.isArray(savedCustom.bands) && savedCustom.bands.length === 10) {
-        setCustomEq(savedCustom);
-      }
-      const savedFavs = safeReadJson<string[]>(STORAGE_KEYS.favorites, []);
-      if (Array.isArray(savedFavs)) setFavoriteKeys(savedFavs);
-      const savedRecent = safeReadJson<string[]>(STORAGE_KEYS.recent, []);
-      if (Array.isArray(savedRecent)) setRecentKeys(savedRecent);
-      const savedPlaylists = safeReadJson<Playlist[]>(STORAGE_KEYS.playlists, []);
-      if (Array.isArray(savedPlaylists)) setPlaylists(savedPlaylists);
-      if (!isNativeAndroid()) {
-        const savedVol = safeReadJson<number | null>(STORAGE_KEYS.volume, null);
-        if (typeof savedVol === 'number' && Number.isFinite(savedVol)) {
-          setVolume(clamp(savedVol, 0, 1));
+      void (async () => {
+        const snapshot = await loadLibrarySnapshot();
+        if (cancelled) return;
+        const settings = snapshot?.settings ?? {};
+        const readSetting = <T,>(key: string): T | undefined =>
+          settings[key] === undefined || settings[key] === null
+            ? undefined
+            : (settings[key] as T);
+
+        const savedEq = readSetting<EqState>(STORAGE_KEYS.eq);
+        if (savedEq && Array.isArray(savedEq.bands) && savedEq.bands.length === 10) {
+          setEq(savedEq);
+          audioEngine.applyEq(savedEq);
         }
-      }
-      const savedViz = safeReadJson<VisualizerMode | null>(STORAGE_KEYS.visualizerMode, null);
-      if (savedViz === 'bars' || savedViz === 'wave') {
-        setVisualizerMode(savedViz);
-      }
-      const savedLang = safeReadJson<string | null>(STORAGE_KEYS.language, null);
-      if (savedLang === 'en' || savedLang === 'id') {
-        setLanguage(savedLang);
-      }
-      const savedSort = safeReadJson<{ field?: unknown; dir?: unknown } | null>(
-        STORAGE_KEYS.sort,
-        null
-      );
-      if (
-        savedSort &&
-        typeof savedSort.field === 'string' &&
-        VALID_SORT_FIELDS.has(savedSort.field) &&
-        (savedSort.dir === 'asc' || savedSort.dir === 'desc')
-      ) {
-        setSortField(savedSort.field as SortField);
-        setSortDir(savedSort.dir);
-      }
-      const savedLast = safeReadJson<{ trackKey?: unknown; time?: unknown } | null>(
-        STORAGE_KEYS.lastPlayback,
-        null
-      );
-      if (savedLast && typeof savedLast.trackKey === 'string' && typeof savedLast.time === 'number') {
-        pendingResumeRef.current = {
-          trackKey: savedLast.trackKey,
-          time: Math.max(0, savedLast.time),
-        };
-      }
-      setIsAndroidApp(isNativeAndroid());
-      if (window.innerWidth < 1280) {
-        setRightPanelOpen(false);
-      }
-      hydratedRef.current = true;
+        const savedCustom = readSetting<{ bands: number[]; preamp: number }>(
+          STORAGE_KEYS.customEq
+        );
+        if (savedCustom && Array.isArray(savedCustom.bands) && savedCustom.bands.length === 10) {
+          setCustomEq(savedCustom);
+        }
+        const savedProfiles = readSetting<SavedEqProfile[]>(STORAGE_KEYS.savedEqProfiles);
+        if (Array.isArray(savedProfiles)) {
+          setSavedEqProfiles(
+            savedProfiles.filter(
+              (p) =>
+                p &&
+                typeof p.id === 'string' &&
+                typeof p.name === 'string' &&
+                Array.isArray(p.bands) &&
+                p.bands.length === 10 &&
+                typeof p.preamp === 'number'
+            )
+          );
+        }
+        const savedOffsets = readSetting<Record<string, number>>(STORAGE_KEYS.lyricsOffsets);
+        if (savedOffsets && typeof savedOffsets === 'object' && !Array.isArray(savedOffsets)) {
+          const cleanOffsets: Record<string, number> = {};
+          for (const [k, v] of Object.entries(savedOffsets)) {
+            if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+              cleanOffsets[k] = clamp(v, -15, 15);
+            }
+          }
+          setLyricsOffsets(cleanOffsets);
+        }
+        const savedFolders = readSetting<string[]>(STORAGE_KEYS.folderNames);
+        if (Array.isArray(savedFolders)) {
+          setFolderNames(
+            savedFolders.filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+          );
+        }
+        const savedCovers = readSetting<Record<string, string>>(STORAGE_KEYS.coverCache);
+        const cleanCovers: Record<string, string> = {};
+        if (savedCovers && typeof savedCovers === 'object' && !Array.isArray(savedCovers)) {
+          for (const [k, v] of Object.entries(savedCovers)) {
+            if (typeof v === 'string' && /^https:\/\//i.test(v)) {
+              cleanCovers[k] = v;
+            }
+          }
+          setCoverCache(cleanCovers);
+          coverCacheRef.current = cleanCovers;
+        }
+        if (snapshot && snapshot.favorites.length > 0) setFavoriteKeys(snapshot.favorites);
+        if (snapshot && snapshot.recent.length > 0) setRecentKeys(snapshot.recent);
+        if (snapshot && snapshot.playlists.length > 0) setPlaylists(snapshot.playlists);
+        if (!isNativeAndroid()) {
+          const savedVol = readSetting<number>(STORAGE_KEYS.volume);
+          if (typeof savedVol === 'number' && Number.isFinite(savedVol)) {
+            setVolume(clamp(savedVol, 0, 1));
+          }
+        }
+        const savedViz = readSetting<VisualizerMode>(STORAGE_KEYS.visualizerMode);
+        if (savedViz === 'bars' || savedViz === 'wave') {
+          setVisualizerMode(savedViz);
+        }
+        const savedLang = readSetting<string>(STORAGE_KEYS.language);
+        if (savedLang === 'en' || savedLang === 'id') {
+          setLanguage(savedLang);
+        }
+        const savedSort = readSetting<{ field?: unknown; dir?: unknown }>(STORAGE_KEYS.sort);
+        if (
+          savedSort &&
+          typeof savedSort.field === 'string' &&
+          VALID_SORT_FIELDS.has(savedSort.field) &&
+          (savedSort.dir === 'asc' || savedSort.dir === 'desc')
+        ) {
+          setSortField(savedSort.field as SortField);
+          setSortDir(savedSort.dir);
+        }
+        const savedLast = readSetting<{ trackKey?: unknown; time?: unknown }>(
+          STORAGE_KEYS.lastPlayback
+        );
+        if (savedLast && typeof savedLast.trackKey === 'string' && typeof savedLast.time === 'number') {
+          pendingResumeRef.current = {
+            trackKey: savedLast.trackKey,
+            time: Math.max(0, savedLast.time),
+          };
+        }
+
+        // Restore track metadata so counts, favorites, and playlists survive restarts.
+        // Media (blob: urls) cannot persist, so these rows need a re-import to play.
+        if (snapshot && snapshot.tracks.length > 0) {
+          setTracks(
+            snapshot.tracks.map((tr) => {
+              const restored = fromStoredTrack(tr);
+              const cachedCover = cleanCovers[restored.key];
+              return cachedCover ? { ...restored, coverUrl: cachedCover } : restored;
+            })
+          );
+          setQueueIds([]);
+        }
+
+        if (snapshot) {
+          // Migration complete: drop the old localStorage copies so future loads read Dexie.
+          try {
+            for (const key of MIGRATED_LOCAL_KEYS) window.localStorage.removeItem(key);
+          } catch {
+            // Private browsing etc.: harmless, localStorage just stays.
+          }
+        }
+
+        setIsAndroidApp(isNativeAndroid());
+        if (window.innerWidth < 1280) {
+          setRightPanelOpen(false);
+        }
+        hydratedRef.current = true;
+        setHydrated(true);
+      })();
     });
     return () => {
       cancelled = true;
@@ -334,6 +483,7 @@ export function SonoraApp() {
     return () => {
       importGenRef.current += 1;
       lyricsAbortRef.current?.abort();
+      coverAbortRef.current?.abort();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       revokeTrackUrls(tracksRef.current);
     };
@@ -351,7 +501,7 @@ export function SonoraApp() {
     if (eqWriteTimerRef.current !== null) window.clearTimeout(eqWriteTimerRef.current);
     eqWriteTimerRef.current = window.setTimeout(() => {
       eqWriteTimerRef.current = null;
-      safeWriteJson(STORAGE_KEYS.eq, eqRef.current);
+      void saveSetting(STORAGE_KEYS.eq, eqRef.current);
     }, 300);
     return () => {
       if (eqWriteTimerRef.current !== null) {
@@ -363,22 +513,42 @@ export function SonoraApp() {
 
   useEffect(() => {
     if (!hydratedRef.current) return;
-    safeWriteJson(STORAGE_KEYS.customEq, customEq);
+    void saveSetting(STORAGE_KEYS.customEq, customEq);
   }, [customEq]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
-    safeWriteJson(STORAGE_KEYS.favorites, favoriteKeys);
+    void saveSetting(STORAGE_KEYS.savedEqProfiles, savedEqProfiles);
+  }, [savedEqProfiles]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    void saveSetting(STORAGE_KEYS.lyricsOffsets, lyricsOffsets);
+  }, [lyricsOffsets]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    void saveSetting(STORAGE_KEYS.folderNames, folderNames);
+  }, [folderNames]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    void saveSetting(STORAGE_KEYS.coverCache, coverCache);
+  }, [coverCache]);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
+    void saveSetting(STORAGE_KEYS.favorites, favoriteKeys);
   }, [favoriteKeys]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
-    safeWriteJson(STORAGE_KEYS.recent, recentKeys);
+    void saveSetting(STORAGE_KEYS.recent, recentKeys);
   }, [recentKeys]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
-    safeWriteJson(STORAGE_KEYS.playlists, playlists);
+    void savePlaylistsToDb(playlists);
   }, [playlists]);
 
   useEffect(() => {
@@ -391,7 +561,7 @@ export function SonoraApp() {
       audioRef.current.volume = muted ? 0 : isNativeAndroid() ? 1 : volume;
     }
     if (!hydratedRef.current || isNativeAndroid()) return;
-    safeWriteJson(STORAGE_KEYS.volume, volume);
+    void saveSetting(STORAGE_KEYS.volume, volume);
   }, [volume, muted]);
 
   const handleVolumeChange = useCallback((nextVolume: number) => {
@@ -453,19 +623,38 @@ export function SonoraApp() {
     };
   }, []);
 
+  // Debounced persist of track metadata (never blob URLs) to IndexedDB.
+  const tracksWriteTimerRef = useRef<number | null>(null);
+  const tracksWriteTracksRef = useRef<Track[]>([]);
+  useEffect(() => {
+    tracksWriteTracksRef.current = tracks;
+    if (!hydratedRef.current) return;
+    if (tracksWriteTimerRef.current !== null) window.clearTimeout(tracksWriteTimerRef.current);
+    tracksWriteTimerRef.current = window.setTimeout(() => {
+      tracksWriteTimerRef.current = null;
+      void saveTracksToDb(tracksWriteTracksRef.current.map(toStoredTrack));
+    }, 500);
+    return () => {
+      if (tracksWriteTimerRef.current !== null) {
+        window.clearTimeout(tracksWriteTimerRef.current);
+        tracksWriteTimerRef.current = null;
+      }
+    };
+  }, [tracks]);
+
   useEffect(() => {
     if (!hydratedRef.current) return;
-    safeWriteJson(STORAGE_KEYS.visualizerMode, visualizerMode);
+    void saveSetting(STORAGE_KEYS.visualizerMode, visualizerMode);
   }, [visualizerMode]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
-    safeWriteJson(STORAGE_KEYS.sort, { field: sortField, dir: sortDir });
+    void saveSetting(STORAGE_KEYS.sort, { field: sortField, dir: sortDir });
   }, [sortField, sortDir]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
-    safeWriteJson(STORAGE_KEYS.language, language);
+    void saveSetting(STORAGE_KEYS.language, language);
   }, [language]);
 
   // Close sort popover on outside click
@@ -574,6 +763,22 @@ export function SonoraApp() {
   // Layered Android hardware/gesture Back button handling
   useEffect(() => {
     backHandlerRef.current = () => {
+      if (deleteTarget) {
+        if (!deletingTrack) setDeleteTarget(null);
+        return;
+      }
+      if (coverTrack) {
+        coverAbortRef.current?.abort();
+        setCoverTrack(null);
+        setCoverCandidates([]);
+        setCoverSearchError(null);
+        setCoverSearchDone(false);
+        return;
+      }
+      if (infoTrack) {
+        setInfoTrack(null);
+        return;
+      }
       if (sortMenuOpen) {
         setSortMenuOpen(false);
         return;
@@ -610,6 +815,10 @@ export function SonoraApp() {
     };
   }, [
     activeView,
+    coverTrack,
+    deleteTarget,
+    deletingTrack,
+    infoTrack,
     mobileSidebarOpen,
     nowPlayingOpen,
     playlistMenuTrackId,
@@ -637,7 +846,7 @@ export function SonoraApp() {
   const persistLastPlayback = useCallback(() => {
     if (!hydratedRef.current || !currentTrack) return;
     const t = audioRef.current?.currentTime ?? 0;
-    safeWriteJson(STORAGE_KEYS.lastPlayback, {
+    void saveSetting(STORAGE_KEYS.lastPlayback, {
       trackKey: currentTrack.key,
       time: Number.isFinite(t) && t > 0 ? Math.floor(t) : 0,
     });
@@ -737,6 +946,10 @@ export function SonoraApp() {
 
   const playTrack = useCallback(
     async (track: Track, autoPlay = true, nextQueueIds?: string[]) => {
+      if (!track.url) {
+        showToast(t.reimportToPlay);
+        return;
+      }
       const el = audioRef.current;
       if (!el) return;
 
@@ -773,7 +986,7 @@ export function SonoraApp() {
         }
       }
     },
-    [ensureAudioReady, muted, volume]
+    [ensureAudioReady, muted, showToast, t.reimportToPlay, volume]
   );
 
   const playTrackById = useCallback(
@@ -804,6 +1017,10 @@ export function SonoraApp() {
     }
 
     await ensureAudioReady();
+    if (!currentTrack.url) {
+      showToast(t.reimportToPlay);
+      return;
+    }
     if (el.paused) {
       if (!el.src || el.src !== currentTrack.url) {
         el.src = currentTrack.url;
@@ -818,7 +1035,7 @@ export function SonoraApp() {
       el.pause();
       setIsPlaying(false);
     }
-  }, [activeQueueTracks, currentTrack, ensureAudioReady, playTrack]);
+  }, [activeQueueTracks, currentTrack, ensureAudioReady, playTrack, showToast, t.reimportToPlay]);
 
   const handleSeek = useCallback(
     (time: number) => {
@@ -989,6 +1206,22 @@ export function SonoraApp() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (deleteTarget) {
+          if (!deletingTrack) setDeleteTarget(null);
+          return;
+        }
+        if (coverTrack) {
+          coverAbortRef.current?.abort();
+          setCoverTrack(null);
+          setCoverCandidates([]);
+          setCoverSearchError(null);
+          setCoverSearchDone(false);
+          return;
+        }
+        if (infoTrack) {
+          setInfoTrack(null);
+          return;
+        }
         if (sortMenuOpen) {
           setSortMenuOpen(false);
           return;
@@ -1057,7 +1290,7 @@ export function SonoraApp() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSeek, handleToggleMute, handleVolumeChange, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, sleepMenuOpen, sortMenuOpen, togglePlay]);
+  }, [coverTrack, deleteTarget, deletingTrack, handleSeek, handleToggleMute, handleVolumeChange, infoTrack, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, sleepMenuOpen, sortMenuOpen, togglePlay]);
 
   // Import pipeline (files, folders, drag and drop, .lrc auto-pairing)
 
@@ -1094,7 +1327,25 @@ export function SonoraApp() {
 
         if (importGenRef.current !== myGen) return;
 
-        const existingKeys = new Set(tracksRef.current.map((t) => t.key));
+        const importedFolders = new Set<string>();
+        for (const file of [...audioFiles, ...lrcFiles]) {
+          const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
+          if (rel) {
+            const firstSeg = rel.split(/[\\/]/)[0]?.trim();
+            if (firstSeg) importedFolders.add(firstSeg);
+          }
+        }
+        if (importedFolders.size > 0) {
+          setFolderNames((prev) => {
+            const next = [...prev];
+            for (const name of importedFolders) {
+              if (!next.includes(name)) next.push(name);
+            }
+            return next;
+          });
+        }
+
+        const existingKeys = new Set(tracksRef.current.filter((t) => Boolean(t.url)).map((t) => t.key));
         const filesToProcess: Array<{ file: File; key: string }> = [];
         for (const file of audioFiles) {
           const key = makeTrackKey(file.name, file.size);
@@ -1140,7 +1391,7 @@ export function SonoraApp() {
                 ...(bitrate && bitrate > 0 ? { bitrate } : {}),
                 ...(tags.sampleRate && tags.sampleRate > 0 ? { sampleRate: tags.sampleRate } : {}),
                 url,
-                coverUrl: tags.coverUrl,
+                coverUrl: tags.coverUrl ?? coverCacheRef.current[key],
                 lyrics: matchedLrc
                   ? parseLrc(matchedLrc.raw)
                   : hasCachedSynced
@@ -1164,8 +1415,8 @@ export function SonoraApp() {
           }
         }
 
-        // Re-check duplicates against latest library in case another import finished first
-        const latestKeys = new Set(tracksRef.current.map((t) => t.key));
+        // Re-check duplicates against latest playable library in case another import finished first
+        const latestKeys = new Set(tracksRef.current.filter((t) => Boolean(t.url)).map((t) => t.key));
         const uniqueNewTracks: Track[] = [];
         const dupTracks: Track[] = [];
         for (const t of newTracks) {
@@ -1199,10 +1450,10 @@ export function SonoraApp() {
               }
               return t;
             });
-            return [...updated, ...uniqueNewTracks];
+            return mergeImportedTracks(updated, uniqueNewTracks);
           });
         } else if (uniqueNewTracks.length > 0) {
-          setTracks((prev) => [...prev, ...uniqueNewTracks]);
+          setTracks((prev) => mergeImportedTracks(prev, uniqueNewTracks));
         }
 
         if (uniqueNewTracks.length > 0) {
@@ -1268,7 +1519,22 @@ export function SonoraApp() {
         }
       }
 
-      const existingKeys = new Set(tracksRef.current.map((t) => t.key));
+      if (Array.isArray(result.folderNames) && result.folderNames.length > 0) {
+        const cleanNames = result.folderNames
+          .map((n) => (typeof n === 'string' ? n.trim() : ''))
+          .filter(Boolean);
+        if (cleanNames.length > 0) {
+          setFolderNames((prev) => {
+            const next = [...prev];
+            for (const name of cleanNames) {
+              if (!next.includes(name)) next.push(name);
+            }
+            return next;
+          });
+        }
+      }
+
+      const existingKeys = new Set(tracksRef.current.filter((t) => Boolean(t.url)).map((t) => t.key));
       const newTracks: Track[] = [];
       for (const item of result.tracks) {
         const key = makeTrackKey(item.fileName, item.size);
@@ -1298,7 +1564,7 @@ export function SonoraApp() {
           ...(item.bitrate && item.bitrate > 0 ? { bitrate: item.bitrate } : {}),
           ...(item.sampleRate && item.sampleRate > 0 ? { sampleRate: item.sampleRate } : {}),
           url: absUrl,
-          coverUrl: absCoverUrl,
+          coverUrl: absCoverUrl ?? coverCacheRef.current[key],
           lyrics: matchedLrc
             ? parseLrc(matchedLrc.raw)
             : hasCachedSynced
@@ -1334,10 +1600,10 @@ export function SonoraApp() {
             }
             return t;
           });
-          return [...updated, ...newTracks];
+          return mergeImportedTracks(updated, newTracks);
         });
       } else if (newTracks.length > 0) {
-        setTracks((prev) => [...prev, ...newTracks]);
+        setTracks((prev) => mergeImportedTracks(prev, newTracks));
       }
 
       if (newTracks.length > 0) {
@@ -1384,9 +1650,9 @@ export function SonoraApp() {
     }
   }, [ingestNativeFolderResult, showToast]);
 
-  // Restore persisted Android SAF folders once on app start
+  // Restore persisted Android SAF folders once after Dexie hydration completes
   useEffect(() => {
-    if (!isNativeAndroid()) return;
+    if (!hydrated || !isNativeAndroid()) return;
     let cancelled = false;
     const myGen = importGenRef.current;
     activeImportsRef.current += 1;
@@ -1409,7 +1675,7 @@ export function SonoraApp() {
     return () => {
       cancelled = true;
     };
-  }, [ingestNativeFolderResult]);
+  }, [hydrated, ingestNativeFolderResult]);
 
   // Apply background metadata updates progressively without interrupting playback
   useEffect(() => {
@@ -1435,9 +1701,9 @@ export function SonoraApp() {
           const nextDuration = u.duration && u.duration > 0 ? u.duration : t.duration;
           const nextBitrate = u.bitrate && u.bitrate > 0 ? u.bitrate : t.bitrate;
           const nextSampleRate = u.sampleRate && u.sampleRate > 0 ? u.sampleRate : t.sampleRate;
-          const nextCoverUrl = u.coverUrl
-            ? new URL(u.coverUrl, window.location.origin).href
-            : t.coverUrl;
+          const nextCoverUrl =
+            coverCacheRef.current[t.key] ??
+            (u.coverUrl ? new URL(u.coverUrl, window.location.origin).href : t.coverUrl);
           if (
             nextTitle === t.title &&
             nextArtist === t.artist &&
@@ -1506,6 +1772,89 @@ export function SonoraApp() {
     };
   }, [ingestNativeFolderResult]);
 
+  // Handle audio files launched via Android "Open with" (ACTION_VIEW)
+  const openNativeTrackItem = useCallback(
+    (item: NativeTrackItem) => {
+      const key = makeTrackKey(item.fileName, item.size);
+      const absUrl = new URL(item.url, window.location.origin).href;
+      const absCoverUrl = item.coverUrl
+        ? new URL(item.coverUrl, window.location.origin).href
+        : undefined;
+      const existing = tracksRef.current.find((tr) => tr.key === key);
+      if (existing && existing.url) {
+        const refreshed: Track = {
+          ...existing,
+          url: absUrl,
+          coverUrl: coverCacheRef.current[key] ?? absCoverUrl ?? existing.coverUrl,
+        };
+        setTracks((prev) => prev.map((tr) => (tr.id === existing.id ? refreshed : tr)));
+        setQueueIds((prev) => (prev.includes(existing.id) ? prev : [existing.id, ...prev]));
+        void playTrack(refreshed, true);
+        return;
+      }
+
+      const fallback = parseFileNameFallback(item.fileName);
+      const cachedLyr = getCachedLyrics(key);
+      const cachedSynced = cachedLyr?.synced ? parseLrc(cachedLyr.synced) : undefined;
+      const hasCachedSynced = Boolean(cachedSynced && cachedSynced.length > 0);
+      const nextTrack: Track = {
+        id: `trk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        key,
+        fileName: item.fileName,
+        title: item.title || existing?.title || fallback.title,
+        artist: item.artist || existing?.artist || fallback.artist,
+        album: item.album || existing?.album || 'Local Library',
+        format: detectFormat(item.fileName),
+        duration: item.duration ?? existing?.duration ?? 0,
+        fileSize: item.size,
+        ...(item.bitrate && item.bitrate > 0 ? { bitrate: item.bitrate } : {}),
+        ...(item.sampleRate && item.sampleRate > 0 ? { sampleRate: item.sampleRate } : {}),
+        url: absUrl,
+        coverUrl: coverCacheRef.current[key] ?? absCoverUrl ?? existing?.coverUrl,
+        lyrics:
+          existing?.lyrics ??
+          (hasCachedSynced ? cachedSynced : undefined),
+        plainLyrics:
+          existing?.plainLyrics ??
+          (!hasCachedSynced ? cachedLyr?.plain : undefined),
+        lyricsFileName:
+          existing?.lyricsFileName ??
+          (hasCachedSynced || cachedLyr?.plain ? 'LRCLIB (cached)' : undefined),
+        addedAt: existing?.addedAt ?? Date.now(),
+        isBlobUrl: false,
+        isCoverBlobUrl: false,
+      };
+
+      setTracks((prev) => mergeImportedTracks(prev, [nextTrack]));
+      setQueueIds((prev) => (prev.includes(nextTrack.id) ? prev : [nextTrack.id, ...prev]));
+      void playTrack(nextTrack, true);
+    },
+    [playTrack]
+  );
+
+  useEffect(() => {
+    if (!hydrated || !isNativeAndroid()) return;
+    let cleanup: (() => void) | null = null;
+    let cancelled = false;
+    void onNativeOpenAudioTrack((item) => {
+      if (!cancelled) openNativeTrackItem(item);
+    }).then((fn) => {
+      if (cancelled) fn();
+      else cleanup = fn;
+    });
+    void consumePendingOpenAudio()
+      .then((res) => {
+        if (!cancelled && res.found && res.track) {
+          openNativeTrackItem(res.track);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
+  }, [hydrated, openNativeTrackItem]);
+
   const handleRescanFolders = useCallback(async () => {
     if (!isNativeAndroid()) return;
     const myGen = importGenRef.current;
@@ -1514,7 +1863,7 @@ export function SonoraApp() {
     try {
       const result = await restoreNativeFolders();
       if (importGenRef.current !== myGen) return;
-      const existingKeys = new Set(tracksRef.current.map((t) => t.key));
+      const existingKeys = new Set(tracksRef.current.filter((t) => Boolean(t.url)).map((t) => t.key));
       const addedCount = result.tracks.filter(
         (item) => !existingKeys.has(makeTrackKey(item.fileName, item.size))
       ).length;
@@ -1748,6 +2097,7 @@ export function SonoraApp() {
 
   const handleEqBandChange = (index: number, db: number) => {
     const val = clamp(db, -12, 12);
+    setActiveEqProfileId(null);
     setEq((prev) => {
       const nextBands = [...prev.bands];
       nextBands[index] = val;
@@ -1767,6 +2117,7 @@ export function SonoraApp() {
 
   const handleEqPreampChange = (db: number) => {
     const val = clamp(db, -12, 12);
+    setActiveEqProfileId(null);
     setCustomEq({ bands: [...eqRef.current.bands], preamp: val });
     setEq((prev) => ({
       ...prev,
@@ -1777,6 +2128,7 @@ export function SonoraApp() {
   };
 
   const handleEqPresetChange = (presetId: EqPresetId) => {
+    setActiveEqProfileId(null);
     if (presetId === 'custom') {
       setEq((prev) => ({
         ...prev,
@@ -1848,6 +2200,7 @@ export function SonoraApp() {
       const preamp = -Math.max(...bands.map((v) => Math.abs(v))) * 0.5;
       const roundedPreamp = Math.round(preamp * 2) / 2;
       setCustomEq({ bands: [...bands], preamp: roundedPreamp });
+      setActiveEqProfileId(null);
       setEq((prev) => ({
         ...prev,
         preset: presetId,
@@ -1863,12 +2216,320 @@ export function SonoraApp() {
   };
 
   const handleEqReset = () => {
+    setActiveEqProfileId(null);
     setEq({
       preset: 'flat',
       bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       preamp: 0,
       bypass: false,
     });
+  };
+
+  const handleSaveEqProfile = (name: string) => {
+    const trimmed = name.trim().slice(0, 36);
+    if (!trimmed) return;
+    const bands = eqRef.current.bands.map((v) => clamp(Math.round(v * 10) / 10, -12, 12));
+    const preamp = clamp(Math.round(eqRef.current.preamp * 10) / 10, -12, 12);
+    const existing = savedEqProfiles.find(
+      (p) => p.name.toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existing) {
+      setSavedEqProfiles((prev) =>
+        prev.map((p) => (p.id === existing.id ? { ...p, name: trimmed, bands, preamp } : p))
+      );
+      setActiveEqProfileId(existing.id);
+    } else {
+      const next: SavedEqProfile = {
+        id: `eqp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        name: trimmed,
+        bands,
+        preamp,
+        createdAt: Date.now(),
+      };
+      setSavedEqProfiles((prev) => [...prev, next]);
+      setActiveEqProfileId(next.id);
+    }
+    showToast(t.profileSavedToast(trimmed));
+  };
+
+  const handleApplyEqProfile = (profile: SavedEqProfile) => {
+    setCustomEq({ bands: [...profile.bands], preamp: profile.preamp });
+    setEq({
+      preset: 'custom',
+      bands: [...profile.bands],
+      preamp: profile.preamp,
+      bypass: false,
+    });
+    setActiveEqProfileId(profile.id);
+  };
+
+  const handleDeleteEqProfile = (id: string) => {
+    const target = savedEqProfiles.find((p) => p.id === id);
+    if (!target) return;
+    setSavedEqProfiles((prev) => prev.filter((p) => p.id !== id));
+    if (activeEqProfileId === id) setActiveEqProfileId(null);
+    showToast(t.profileDeletedToast(target.name));
+  };
+
+  const handleLyricOffsetChange = (nextRaw: number) => {
+    const key = currentTrack?.key;
+    if (!key) return;
+    const rounded = Math.round(clamp(nextRaw, -15, 15) * 10) / 10;
+    setLyricsOffsets((prev) => {
+      if (rounded === 0) {
+        if (!(key in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      }
+      return { ...prev, [key]: rounded };
+    });
+  };
+
+  const closeCoverModal = () => {
+    coverAbortRef.current?.abort();
+    setCoverTrack(null);
+    setSearchingCover(false);
+    setCoverCandidates([]);
+    setCoverSearchError(null);
+    setCoverSearchDone(false);
+  };
+
+  const handleSearchOnlineCover = async (track: Track) => {
+    coverAbortRef.current?.abort();
+    const controller = new AbortController();
+    coverAbortRef.current = controller;
+    setSearchingCover(true);
+    setCoverSearchError(null);
+    setCoverSearchDone(false);
+    setCoverCandidates([]);
+    try {
+      const results = await searchOnlineCovers(track, controller.signal);
+      if (coverAbortRef.current !== controller) return;
+      setCoverCandidates(results);
+      setCoverSearchDone(true);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (coverAbortRef.current !== controller) return;
+      setCoverSearchError(t.coverSearchFailed);
+    } finally {
+      if (coverAbortRef.current === controller) {
+        setSearchingCover(false);
+      }
+    }
+  };
+
+  const handleApplyOnlineCover = (track: Track, candidate: OnlineCoverCandidate) => {
+    if (track.isCoverBlobUrl && track.coverUrl) {
+      URL.revokeObjectURL(track.coverUrl);
+    }
+    const nextCache = { ...coverCacheRef.current, [track.key]: candidate.coverUrl };
+    coverCacheRef.current = nextCache;
+    setCoverCache(nextCache);
+    setTracks((prev) =>
+      prev.map((tr) =>
+        tr.key === track.key
+          ? { ...tr, coverUrl: candidate.coverUrl, isCoverBlobUrl: false }
+          : tr
+      )
+    );
+    setCoverTrack((prev) =>
+      prev && prev.key === track.key
+        ? { ...prev, coverUrl: candidate.coverUrl, isCoverBlobUrl: false }
+        : prev
+    );
+    setCoverCandidates([]);
+    setCoverSearchDone(false);
+    setCoverSearchError(null);
+    showToast(t.coverAppliedToast);
+  };
+
+  const handleExportBackup = () => {
+    const payload = {
+      app: 'sonora',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      playlists,
+      favorites: favoriteKeys,
+      recent: recentKeys,
+      eq,
+      customEq,
+      savedEqProfiles,
+      lyricsOffsets,
+      folderNames,
+      coverCache,
+      language,
+      sort: { field: sortField, dir: sortDir },
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `sonora-backup-${dateStamp}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(t.backupExportedToast);
+  };
+
+  const handleImportBackup = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        showToast(t.backupInvalidToast);
+        return;
+      }
+
+      let restoredPlaylists = 0;
+      if (Array.isArray(parsed.playlists)) {
+        const valid = (parsed.playlists as unknown[]).filter(
+          (p): p is Playlist =>
+            Boolean(p) &&
+            typeof p === 'object' &&
+            typeof (p as Playlist).id === 'string' &&
+            typeof (p as Playlist).name === 'string' &&
+            Array.isArray((p as Playlist).trackKeys) &&
+            (p as Playlist).trackKeys.every((k) => typeof k === 'string')
+        );
+        restoredPlaylists = valid.length;
+        if (valid.length > 0) {
+          setPlaylists((prev) => {
+            const byId = new Map(prev.map((p) => [p.id, p]));
+            for (const p of valid) byId.set(p.id, p);
+            return Array.from(byId.values());
+          });
+        }
+      }
+
+      let restoredFavorites = 0;
+      if (Array.isArray(parsed.favorites)) {
+        const validFavs = (parsed.favorites as unknown[]).filter(
+          (k): k is string => typeof k === 'string'
+        );
+        restoredFavorites = validFavs.length;
+        if (validFavs.length > 0) {
+          setFavoriteKeys((prev) => Array.from(new Set([...prev, ...validFavs])));
+        }
+      }
+
+      if (Array.isArray(parsed.recent)) {
+        const validRecent = (parsed.recent as unknown[]).filter(
+          (k): k is string => typeof k === 'string'
+        );
+        if (validRecent.length > 0) {
+          setRecentKeys((prev) => Array.from(new Set([...validRecent, ...prev])).slice(0, 50));
+        }
+      }
+
+      let restoredProfiles = 0;
+      if (Array.isArray(parsed.savedEqProfiles)) {
+        const validProfiles = (parsed.savedEqProfiles as unknown[]).filter(
+          (p): p is SavedEqProfile =>
+            Boolean(p) &&
+            typeof p === 'object' &&
+            typeof (p as SavedEqProfile).id === 'string' &&
+            typeof (p as SavedEqProfile).name === 'string' &&
+            isValidEqBands((p as SavedEqProfile).bands) &&
+            typeof (p as SavedEqProfile).preamp === 'number' &&
+            Number.isFinite((p as SavedEqProfile).preamp)
+        );
+        restoredProfiles = validProfiles.length;
+        if (validProfiles.length > 0) {
+          setSavedEqProfiles((prev) => {
+            const byId = new Map(prev.map((p) => [p.id, p]));
+            for (const p of validProfiles) byId.set(p.id, p);
+            return Array.from(byId.values());
+          });
+        }
+      }
+
+      if (parsed.lyricsOffsets && typeof parsed.lyricsOffsets === 'object' && !Array.isArray(parsed.lyricsOffsets)) {
+        const validOffsets: Record<string, number> = {};
+        for (const [k, v] of Object.entries(parsed.lyricsOffsets as Record<string, unknown>)) {
+          if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+            validOffsets[k] = clamp(v, -15, 15);
+          }
+        }
+        if (Object.keys(validOffsets).length > 0) {
+          setLyricsOffsets((prev) => ({ ...prev, ...validOffsets }));
+        }
+      }
+
+      if (
+        parsed.eq &&
+        typeof parsed.eq === 'object' &&
+        isValidEqBands((parsed.eq as EqState).bands) &&
+        typeof (parsed.eq as EqState).preamp === 'number' &&
+        Number.isFinite((parsed.eq as EqState).preamp)
+      ) {
+        const nextEq = parsed.eq as EqState;
+        setEq(nextEq);
+        audioEngine.applyEq(nextEq);
+      }
+
+      if (
+        parsed.customEq &&
+        typeof parsed.customEq === 'object' &&
+        isValidEqBands((parsed.customEq as { bands?: unknown }).bands) &&
+        typeof (parsed.customEq as { preamp?: unknown }).preamp === 'number' &&
+        Number.isFinite((parsed.customEq as { preamp?: unknown }).preamp)
+      ) {
+        setCustomEq(parsed.customEq as { bands: number[]; preamp: number });
+      }
+
+      if (parsed.coverCache && typeof parsed.coverCache === 'object' && !Array.isArray(parsed.coverCache)) {
+        const validCovers: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed.coverCache as Record<string, unknown>)) {
+          if (typeof v === 'string' && /^https:\/\//i.test(v)) {
+            validCovers[k] = v;
+          }
+        }
+        if (Object.keys(validCovers).length > 0) {
+          const merged = { ...coverCacheRef.current, ...validCovers };
+          coverCacheRef.current = merged;
+          setCoverCache(merged);
+          setTracks((prev) =>
+            prev.map((tr) =>
+              !tr.coverUrl && merged[tr.key] ? { ...tr, coverUrl: merged[tr.key] } : tr
+            )
+          );
+        }
+      }
+
+      if (Array.isArray(parsed.folderNames)) {
+        const validFolders = (parsed.folderNames as unknown[])
+          .filter((n): n is string => typeof n === 'string' && n.trim().length > 0)
+          .map((n) => n.trim());
+        if (validFolders.length > 0) {
+          setFolderNames((prev) => Array.from(new Set([...prev, ...validFolders])));
+        }
+      }
+
+      if (parsed.language === 'en' || parsed.language === 'id') {
+        setLanguage(parsed.language);
+      }
+
+      if (parsed.sort && typeof parsed.sort === 'object') {
+        const s = parsed.sort as { field?: unknown; dir?: unknown };
+        if (
+          typeof s.field === 'string' &&
+          VALID_SORT_FIELDS.has(s.field) &&
+          (s.dir === 'asc' || s.dir === 'desc')
+        ) {
+          setSortField(s.field as SortField);
+          setSortDir(s.dir);
+        }
+      }
+
+      showToast(t.backupRestoredToast(restoredPlaylists, restoredFavorites, restoredProfiles));
+    } catch {
+      showToast(t.backupInvalidToast);
+    }
   };
 
   // Playlist and track management
@@ -1981,16 +2642,17 @@ export function SonoraApp() {
   };
 
   const removeTrack = (trackId: string) => {
-    const target = tracks.find((t) => t.id === trackId);
+    const target = tracksRef.current.find((t) => t.id === trackId);
     if (!target) return;
     if (target.isBlobUrl) URL.revokeObjectURL(target.url);
     if (target.isCoverBlobUrl && target.coverUrl) URL.revokeObjectURL(target.coverUrl);
 
-    if (currentTrackId === trackId) {
+    if (currentTrackIdRef.current === trackId) {
       const el = audioRef.current;
       if (el) {
         el.pause();
-        el.src = '';
+        el.removeAttribute('src');
+        el.load();
       }
       setCurrentTrackId(null);
       setIsPlaying(false);
@@ -1998,6 +2660,38 @@ export function SonoraApp() {
     }
     setTracks((prev) => prev.filter((t) => t.id !== trackId));
     setQueueIds((prev) => prev.filter((id) => id !== trackId));
+    void removeTrackRecords([target.key]);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || deletingTrack) return;
+    const { track, fromDevice } = deleteTarget;
+    setDeletingTrack(true);
+    try {
+      if (fromDevice && isNativeAndroid()) {
+        let nativeUrl = track.url;
+        try {
+          nativeUrl = new URL(track.url, window.location.origin).pathname;
+        } catch {
+          // keep raw url
+        }
+        const res = await deleteNativeTrack(nativeUrl);
+        if (!res.ok) {
+          showToast(t.deleteFailedToast);
+          return;
+        }
+        removeTrack(track.id);
+        showToast(t.deletedDeviceToast(track.title));
+      } else {
+        removeTrack(track.id);
+        showToast(t.deletedToast(track.title));
+      }
+      setDeleteTarget(null);
+    } catch {
+      showToast(t.deleteFailedToast);
+    } finally {
+      setDeletingTrack(false);
+    }
   };
 
   const clearLibrary = () => {
@@ -2007,11 +2701,14 @@ export function SonoraApp() {
     const el = audioRef.current;
     if (el) {
       el.pause();
-      el.src = '';
+      el.removeAttribute('src');
+      el.load();
     }
     revokeTrackUrls(tracks);
+    void clearTrackRecords();
     setTracks([]);
     setQueueIds([]);
+    setFolderNames([]);
     setCurrentTrackId(null);
     setNowPlayingOpen(false);
     setIsPlaying(false);
@@ -2019,7 +2716,7 @@ export function SonoraApp() {
     setPlaybackError(null);
     pendingResumeRef.current = null;
     pendingSeekRef.current = null;
-    safeWriteJson(STORAGE_KEYS.lastPlayback, null);
+    void saveSetting(STORAGE_KEYS.lastPlayback, null);
     if (isNativeAndroid()) void clearNativeFolders();
     showToast('Library cleared and object URLs released');
   };
@@ -2104,6 +2801,13 @@ export function SonoraApp() {
     return sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />;
   };
 
+  const activeFolderLabel = useMemo(() => {
+    if (folderNames.length === 0) return null;
+    if (folderNames.length === 1) return folderNames[0];
+    if (folderNames.length === 2) return `${folderNames[0]}, ${folderNames[1]}`;
+    return `${folderNames[0]} +${folderNames.length - 1}`;
+  }, [folderNames]);
+
   const viewTitle = activePlaylist
     ? activePlaylist.name
     : activeView === 'favorites'
@@ -2112,7 +2816,9 @@ export function SonoraApp() {
         ? t.recent
         : activeView === 'playlists'
           ? t.playlists
-          : t.allTracks;
+          : (activeFolderLabel ?? t.allTracks);
+
+  const currentLyricOffset = currentTrack ? (lyricsOffsets[currentTrack.key] ?? 0) : 0;
 
   const favoriteSet = useMemo(() => new Set(favoriteKeys), [favoriteKeys]);
   const favoriteLoadedCount = useMemo(
@@ -2162,7 +2868,7 @@ export function SonoraApp() {
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
 
   return (
-    <div className="h-[100dvh] w-full flex flex-col bg-[#0e0e0d] text-[#f3efe6] overflow-hidden">
+    <div className="no-touch-callout h-[100dvh] w-full flex flex-col bg-[#0e0e0d] text-[#f3efe6] overflow-hidden">
       <audio
         ref={audioRef}
         preload="metadata"
@@ -2201,8 +2907,8 @@ export function SonoraApp() {
         onSeeked={(e) => {
           syncNativePlayback(e.currentTarget.currentTime);
         }}
-        onError={() => {
-          if (!currentTrack) return;
+        onError={(e) => {
+          if (!e.currentTarget.getAttribute('src') || !currentTrack) return;
           setIsPlaying(false);
           setPlaybackError(
             `Could not play "${currentTrack.title}". The file may be unsupported or corrupted.`
@@ -2242,6 +2948,17 @@ export function SonoraApp() {
         className="hidden"
         onChange={handleManualLrcFile}
       />
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) void handleImportBackup(file);
+        }}
+      />
 
       {/* Main 3-area workspace */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -2252,6 +2969,7 @@ export function SonoraApp() {
           favoriteCount={favoriteLoadedCount}
           recentCount={recentLoadedCount}
           playlists={playlists}
+          libraryLabel={activeFolderLabel}
           onImportFiles={() => fileInputRef.current?.click()}
           onImportFolder={() => void handleImportFolderClick()}
           onRescanFolders={isAndroidApp ? () => void handleRescanFolders() : undefined}
@@ -2259,6 +2977,8 @@ export function SonoraApp() {
           onCreatePlaylist={createPlaylist}
           onDeletePlaylist={deletePlaylist}
           onExportPlaylist={exportPlaylist}
+          onExportBackup={handleExportBackup}
+          onImportBackup={() => backupInputRef.current?.click()}
           onClearLibrary={clearLibrary}
           appVersion={appVersion}
           checkingUpdate={checkingUpdate}
@@ -2294,7 +3014,10 @@ export function SonoraApp() {
                   <span>{t.menu}</span>
                 </button>
                 <div className="min-w-0">
-                  <h1 className="font-[family-name:var(--font-display)] text-lg sm:text-2xl font-semibold tracking-tight text-[#f3efe6] truncate leading-tight">
+                  <h1
+                    title={activeView === 'all' && folderNames.length > 0 ? folderNames.join(', ') : undefined}
+                    className="font-[family-name:var(--font-display)] text-lg sm:text-2xl font-semibold tracking-tight text-[#f3efe6] truncate leading-tight"
+                  >
                     {viewTitle}
                   </h1>
                   <p className="text-xs text-[#b8b1a6] flex items-center gap-1.5 mt-0.5 truncate">
@@ -2776,6 +3499,7 @@ export function SonoraApp() {
                     return (
                       <div
                         key={track.id}
+                        onContextMenu={(e) => e.preventDefault()}
                         className={cn(
                           'group relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.25rem_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_4.5rem_4.5rem_5.5rem] items-center gap-2 md:gap-3 px-2 sm:px-3 py-2 rounded-md border-l-2 transition-colors',
                           isCurrent
@@ -2885,23 +3609,60 @@ export function SonoraApp() {
                             <button
                               type="button"
                               aria-expanded={playlistMenuTrackId === track.id}
+                              aria-haspopup="menu"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setPlaylistMenuTrackId((prev) => (prev === track.id ? null : track.id));
                               }}
-                              aria-label="Add to playlist"
-                              className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 md:p-1.5 flex items-center justify-center rounded-md text-[#9e978c] hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                              aria-label={t.moreActions}
+                              className="min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 md:p-1.5 flex items-center justify-center rounded-md text-[#9e978c] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                             >
-                              <ListPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                              <MoreVertical className="h-4 w-4 md:h-3.5 md:w-3.5" aria-hidden="true" />
                             </button>
 
                             {playlistMenuTrackId === track.id && (
                               <div
+                                role="menu"
                                 onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-10 md:top-8 z-40 w-48 rounded-md bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-1.5 space-y-0.5"
+                                className={cn(
+                                  'absolute right-0 z-40 w-52 max-h-[70vh] overflow-y-auto rounded-md bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-1.5 space-y-0.5',
+                                  visibleTracks.length > 4 && idx >= visibleTracks.length - 3
+                                    ? 'bottom-10 md:bottom-8'
+                                    : 'top-10 md:top-8'
+                                )}
                               >
                                 <button
                                   type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setInfoTrack(track);
+                                    setPlaylistMenuTrackId(null);
+                                  }}
+                                  className="w-full flex items-center gap-2 text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                                >
+                                  <Info className="h-3.5 w-3.5 text-[#9e978c] shrink-0" aria-hidden="true" />
+                                  <span>{t.trackInfo}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    coverAbortRef.current?.abort();
+                                    setCoverCandidates([]);
+                                    setCoverSearchError(null);
+                                    setCoverSearchDone(false);
+                                    setCoverTrack(track);
+                                    setPlaylistMenuTrackId(null);
+                                  }}
+                                  className="w-full flex items-center gap-2 text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                                >
+                                  <ImageIcon className="h-3.5 w-3.5 text-[#9e978c] shrink-0" aria-hidden="true" />
+                                  <span>{t.trackCover}</span>
+                                </button>
+                                <div className="my-1 h-px bg-[rgba(243,239,230,0.08)]" />
+                                <button
+                                  type="button"
+                                  role="menuitem"
                                   onClick={() => {
                                     playNext(track.id);
                                     setPlaylistMenuTrackId(null);
@@ -2912,6 +3673,7 @@ export function SonoraApp() {
                                 </button>
                                 <button
                                   type="button"
+                                  role="menuitem"
                                   onClick={() => {
                                     addToQueue(track.id);
                                     setPlaylistMenuTrackId(null);
@@ -2927,6 +3689,7 @@ export function SonoraApp() {
                                 {playlists.length === 0 ? (
                                   <button
                                     type="button"
+                                    role="menuitem"
                                     onClick={() => {
                                       createPlaylist('Favorites Mix', [track.key]);
                                       setPlaylistMenuTrackId(null);
@@ -2942,6 +3705,7 @@ export function SonoraApp() {
                                       <button
                                         key={pl.id}
                                         type="button"
+                                        role="menuitem"
                                         onClick={() => toggleTrackInPlaylist(pl.id, track.key)}
                                         className="w-full flex items-center justify-between gap-2 px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                                       >
@@ -2951,22 +3715,50 @@ export function SonoraApp() {
                                     );
                                   })
                                 )}
+                                <div className="my-1 h-px bg-[rgba(243,239,230,0.08)]" />
+                                {activePlaylist && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      toggleTrackInPlaylist(activePlaylist.id, track.key);
+                                      setPlaylistMenuTrackId(null);
+                                    }}
+                                    className="w-full flex items-center gap-2 text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5 text-[#9e978c] shrink-0" aria-hidden="true" />
+                                    <span>{t.removeFromPlaylist}</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setDeleteTarget({ track, fromDevice: false });
+                                    setPlaylistMenuTrackId(null);
+                                  }}
+                                  className="w-full flex items-center gap-2 text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-rose-300 hover:bg-rose-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/70"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                  <span>{t.deleteFromLibrary}</span>
+                                </button>
+                                {isAndroidApp && track.url.includes('/__sonora_media__/') && (
+                                  <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => {
+                                      setDeleteTarget({ track, fromDevice: true });
+                                      setPlaylistMenuTrackId(null);
+                                    }}
+                                    className="w-full flex items-center gap-2 text-left px-2 py-2 md:py-1.5 rounded-sm text-xs text-rose-400 hover:bg-rose-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400/70"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span>{t.deleteFromDevice}</span>
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              activePlaylist
-                                ? toggleTrackInPlaylist(activePlaylist.id, track.key)
-                                : removeTrack(track.id)
-                            }
-                            aria-label={activePlaylist ? 'Remove from playlist' : 'Remove track'}
-                            className="hidden sm:flex min-h-[36px] min-w-[36px] md:min-h-0 md:min-w-0 md:p-1.5 items-center justify-center rounded-md text-[#9e978c] hover:text-rose-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
                         </div>
                       </div>
                     );
@@ -3031,7 +3823,14 @@ export function SonoraApp() {
           onLoadLrcClick={() => lrcInputRef.current?.click()}
           fetchingLyrics={fetchingLyrics}
           onFetchOnlineLyrics={() => void handleFetchOnlineLyrics()}
+          lyricOffset={currentLyricOffset}
+          onLyricOffsetChange={handleLyricOffsetChange}
           eq={eq}
+          savedEqProfiles={savedEqProfiles}
+          activeEqProfileId={activeEqProfileId}
+          onSaveEqProfile={handleSaveEqProfile}
+          onApplyEqProfile={handleApplyEqProfile}
+          onDeleteEqProfile={handleDeleteEqProfile}
           onEqBandChange={handleEqBandChange}
           onEqPreampChange={handleEqPreampChange}
           onEqPresetChange={handleEqPresetChange}
@@ -3040,6 +3839,7 @@ export function SonoraApp() {
           autoEqBusy={autoEqBusy}
           onAutoEq={handleAutoEq}
           queue={activeQueueTracks}
+          repeat={repeat}
           onPlayTrack={(id) => {
             playedInShuffleRef.current.clear();
             void playTrackById(id, true);
@@ -3127,6 +3927,268 @@ export function SonoraApp() {
               </button>
             );
           })}
+        </div>
+      )}
+
+      {infoTrack && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/65 flex items-center justify-center p-4"
+          onClick={() => setInfoTrack(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="track-info-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <CoverArt src={infoTrack.coverUrl} alt={infoTrack.title} size="md" />
+                <div className="min-w-0">
+                  <h2 id="track-info-title" className="text-sm font-semibold text-[#f3efe6] truncate">
+                    {infoTrack.title}
+                  </h2>
+                  <p className="text-xs text-[#b8b1a6] truncate">{infoTrack.artist}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInfoTrack(null)}
+                aria-label={t.close}
+                className="min-h-[36px] min-w-[36px] -mr-1.5 -mt-1.5 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <dl className="divide-y divide-[rgba(243,239,230,0.06)] text-xs">
+              {[
+                { label: t.colAlbum, value: infoTrack.album },
+                { label: t.colFormat, value: infoTrack.format },
+                { label: t.colTime, value: formatTime(infoTrack.duration) },
+                {
+                  label: t.infoBitrate,
+                  value: infoTrack.bitrate ? `${infoTrack.bitrate} kbps` : '-',
+                },
+                {
+                  label: t.infoSampleRate,
+                  value: infoTrack.sampleRate ? `${(infoTrack.sampleRate / 1000).toFixed(1)} kHz` : '-',
+                },
+                { label: t.infoFileSize, value: formatFileSize(infoTrack.fileSize) },
+                { label: t.infoFileName, value: infoTrack.fileName },
+                {
+                  label: t.infoLyrics,
+                  value: infoTrack.lyrics?.length
+                    ? `${t.lyricsSyncedLabel} (${infoTrack.lyrics.length})`
+                    : infoTrack.plainLyrics
+                      ? t.lyricsPlainLabel
+                      : t.lyricsNoneLabel,
+                },
+                {
+                  label: t.infoMediaStatus,
+                  value: infoTrack.url ? t.mediaReady : t.mediaNeedsReimport,
+                },
+              ].map((row) => (
+                <div key={row.label} className="flex items-start justify-between gap-4 py-2">
+                  <dt className="text-[#9e978c] shrink-0">{row.label}</dt>
+                  <dd className="text-[#f3efe6] text-right font-mono text-[11px] break-all min-w-0">
+                    {row.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setInfoTrack(null)}
+                className="min-h-[40px] sm:min-h-[34px] px-4 rounded-md border border-[rgba(243,239,230,0.14)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+              >
+                {t.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {coverTrack && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/75 flex items-center justify-center p-4"
+          onClick={closeCoverModal}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="track-cover-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm max-h-[88vh] overflow-y-auto rounded-xl bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-4 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 id="track-cover-title" className="text-sm font-semibold text-[#f3efe6] truncate">
+                  {coverTrack.title}
+                </h2>
+                <p className="text-xs text-[#b8b1a6] truncate">{coverTrack.artist}</p>
+              </div>
+              <button
+                type="button"
+                onClick={closeCoverModal}
+                aria-label={t.close}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div
+              className={cn(
+                'w-full rounded-lg overflow-hidden bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] flex flex-col items-center justify-center gap-2',
+                coverCandidates.length > 0 ? 'h-48' : 'aspect-square'
+              )}
+            >
+              {coverTrack.coverUrl ? (
+                // Local blob/native/remote cover URLs cannot use Next.js image optimization.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={coverTrack.coverUrl}
+                  alt={coverTrack.title}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-contain"
+                />
+              ) : (
+                <>
+                  <Disc3 className="h-12 w-12 text-[#9e978c]" strokeWidth={1.25} aria-hidden="true" />
+                  <p className="text-xs text-[#9e978c]">{t.noCoverArt}</p>
+                </>
+              )}
+            </div>
+
+            {coverSearchError && (
+              <p className="text-xs text-rose-300">{coverSearchError}</p>
+            )}
+
+            {coverSearchDone && coverCandidates.length === 0 && !coverSearchError && (
+              <p className="text-xs text-[#9e978c]">{t.noCoverFound}</p>
+            )}
+
+            {coverCandidates.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-[#9e978c]">{t.selectCoverHint}</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {coverCandidates.map((cand) => (
+                    <button
+                      key={`${cand.id}-${cand.coverUrl}`}
+                      type="button"
+                      onClick={() => handleApplyOnlineCover(coverTrack, cand)}
+                      title={`${cand.trackName} - ${cand.artistName}`}
+                      className="group text-left space-y-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+                    >
+                      <div className="aspect-square w-full overflow-hidden rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.1)] group-hover:border-[#f3efe6] transition-colors">
+                        {/* Remote cover search thumbnails cannot use Next.js image optimization. */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={cand.thumbUrl}
+                          alt={cand.collectionName || cand.trackName}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      </div>
+                      <p className="text-[10px] text-[#b8b1a6] truncate group-hover:text-[#f3efe6]">
+                        {cand.collectionName || cand.trackName}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={searchingCover}
+                onClick={() => void handleSearchOnlineCover(coverTrack)}
+                className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.14)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+              >
+                <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{searchingCover ? t.searchingCover : t.searchCoverOnline}</span>
+              </button>
+              {coverTrack.coverUrl && (
+                <a
+                  href={coverTrack.coverUrl}
+                  download={`${coverTrack.title.replace(/[\\/:*?"<>|]/g, '_')}.jpg`}
+                  target={coverTrack.isCoverBlobUrl ? undefined : '_blank'}
+                  rel={coverTrack.isCoverBlobUrl ? undefined : 'noopener noreferrer'}
+                  className="inline-flex items-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{t.downloadCover}</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={closeCoverModal}
+                className="min-h-[40px] sm:min-h-[34px] px-3 rounded-md border border-[rgba(243,239,230,0.14)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+              >
+                {t.close}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/65 flex items-center justify-center p-4"
+          onClick={() => {
+            if (!deletingTrack) setDeleteTarget(null);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="delete-dialog-title"
+            aria-describedby="delete-dialog-desc"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-5 space-y-4"
+          >
+            <div className="space-y-1.5">
+              <h2
+                id="delete-dialog-title"
+                className="text-sm font-semibold text-[#f3efe6]"
+              >
+                {deleteTarget.fromDevice
+                  ? t.deleteConfirmPermanent
+                  : t.deleteConfirmTitle}
+              </h2>
+              <p
+                id="delete-dialog-desc"
+                className="text-xs text-[#b8b1a6] leading-relaxed"
+              >
+                {deleteTarget.fromDevice
+                  ? `"${deleteTarget.track.title}". ${t.deleteConfirmHint}`
+                  : t.deleteConfirmDesc(deleteTarget.track.title)}
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deletingTrack}
+                onClick={() => setDeleteTarget(null)}
+                className="min-h-[40px] sm:min-h-[34px] px-3.5 rounded-md border border-[rgba(243,239,230,0.14)] bg-transparent text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+              >
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                disabled={deletingTrack}
+                onClick={() => void confirmDelete()}
+                className="min-h-[40px] sm:min-h-[34px] px-3.5 rounded-md bg-rose-600 hover:bg-rose-500 text-xs font-medium text-white disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+              >
+                {t.delete}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

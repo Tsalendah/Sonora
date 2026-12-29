@@ -34,6 +34,7 @@ export interface NativeFolderResult {
   cancelled: boolean;
   tracks: NativeTrackItem[];
   lyrics: NativeLyricItem[];
+  folderNames?: string[];
   error?: string;
 }
 
@@ -72,6 +73,8 @@ interface SonoraFolderPlugin {
   pickFolder(): Promise<NativeFolderResult>;
   restoreSavedFolders(): Promise<NativeFolderResult>;
   clearSavedFolders(): Promise<{ ok: boolean }>;
+  deleteTrack(options: { url: string }): Promise<{ ok: boolean; error?: string }>;
+  consumePendingOpenAudio(): Promise<{ found: boolean; track?: NativeTrackItem }>;
   setPlaybackState(options: {
     isPlaying: boolean;
     hasTrack?: boolean;
@@ -117,6 +120,10 @@ interface SonoraFolderPlugin {
     eventName: 'folderImported',
     listenerFunc: (data: NativeFolderResult) => void
   ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'openAudioTrack',
+    listenerFunc: (data: { track: NativeTrackItem }) => void
+  ): Promise<PluginListenerHandle>;
 }
 
 const SonoraFolder = registerPlugin<SonoraFolderPlugin>('SonoraFolder');
@@ -135,6 +142,25 @@ export function restoreNativeFolders(): Promise<NativeFolderResult> {
 
 export function clearNativeFolders(): Promise<{ ok: boolean }> {
   return SonoraFolder.clearSavedFolders();
+}
+
+export function deleteNativeTrack(url: string): Promise<{ ok: boolean; error?: string }> {
+  return SonoraFolder.deleteTrack({ url });
+}
+
+export function consumePendingOpenAudio(): Promise<{ found: boolean; track?: NativeTrackItem }> {
+  return SonoraFolder.consumePendingOpenAudio();
+}
+
+export async function onNativeOpenAudioTrack(
+  listener: (track: NativeTrackItem) => void
+): Promise<() => void> {
+  const handle = await SonoraFolder.addListener('openAudioTrack', (data) => {
+    if (data?.track) listener(data.track);
+  });
+  return () => {
+    void handle.remove();
+  };
 }
 
 export function setNativePlaybackState(options: {

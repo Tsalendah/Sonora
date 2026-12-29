@@ -20,6 +20,7 @@ export interface Copy {
   checkingUpdate: string;
   updateAvailable: (version: string) => string;
   downloadApk: string;
+  downloadExe: string;
   clearLibrary: string;
   deleteFromLibrary: string;
   deleteFromDevice: string;
@@ -182,6 +183,11 @@ export interface Copy {
   playAll: string;
   shuffleAll: string;
   jumpToCurrent: string;
+  importEq: string;
+  applyEq: string;
+  eqImportPlaceholder: string;
+  eqImportedToast: string;
+  eqImportInvalidToast: string;
 }
 
 const EN: Copy = {
@@ -199,10 +205,11 @@ const EN: Copy = {
   playlistNamePlaceholder: 'Playlist name...',
   noPlaylistsHint: 'No playlists yet. Use + to group tracks and export .m3u8 files.',
   languageLabel: 'Language',
-  checkForUpdate: 'Check for Update',
+  checkForUpdate: 'Cek Pembaruan',
   checkingUpdate: 'Checking...',
   updateAvailable: (v) => `Update v${v} available`,
   downloadApk: 'Download APK',
+  downloadExe: 'Download EXE',
   clearLibrary: 'Clear Library',
   deleteFromLibrary: 'Delete from Library',
   deleteFromDevice: 'Delete from Device',
@@ -370,6 +377,11 @@ const EN: Copy = {
   playAll: 'Play All',
   shuffleAll: 'Shuffle',
   jumpToCurrent: 'Now Playing',
+  importEq: 'Import EQ',
+  applyEq: 'Apply',
+  eqImportPlaceholder: 'Paste GraphicEQ: 20 -2.0; 64 1.5; ...',
+  eqImportedToast: 'GraphicEQ imported',
+  eqImportInvalidToast: 'Invalid GraphicEQ text',
 };
 
 const ID: Copy = {
@@ -387,11 +399,12 @@ const ID: Copy = {
   playlistNamePlaceholder: 'Nama playlist...',
   noPlaylistsHint: 'Belum ada playlist. Tekan + untuk membuat playlist dan ekspor .m3u8.',
   languageLabel: 'Bahasa',
-  checkForUpdate: 'Check for Update',
+  checkForUpdate: 'Cek Pembaruan',
   checkingUpdate: 'Memeriksa...',
   updateAvailable: (v) => `Update v${v} tersedia`,
   downloadApk: 'Unduh APK',
-  clearLibrary: 'Hapus Pustaka',
+  downloadExe: 'Unduh EXE',
+  clearLibrary: 'Hapus Library',
   deleteFromLibrary: 'Hapus dari Library',
   deleteFromDevice: 'Hapus dari Perangkat',
   deleteConfirmTitle: 'Hapus lagu ini?',
@@ -558,6 +571,11 @@ const ID: Copy = {
   playAll: 'Putar Semua',
   shuffleAll: 'Acak',
   jumpToCurrent: 'Ke Lagu Aktif',
+  importEq: 'Impor EQ',
+  applyEq: 'Terapkan',
+  eqImportPlaceholder: 'Tempel GraphicEQ: 20 -2.0; 64 1.5; ...',
+  eqImportedToast: 'GraphicEQ berhasil diimpor',
+  eqImportInvalidToast: 'Format GraphicEQ tidak valid',
 };
 
 export function getCopy(language: Language): Copy {

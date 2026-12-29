@@ -46,6 +46,7 @@ interface RightPanelProps {
   onSaveEqProfile: (name: string) => void;
   onApplyEqProfile: (profile: SavedEqProfile) => void;
   onDeleteEqProfile: (id: string) => void;
+  onImportGraphicEq: (raw: string, name?: string) => boolean;
   onEqBandChange: (index: number, db: number) => void;
   onEqPreampChange: (db: number) => void;
   onEqPresetChange: (preset: EqPresetId) => void;
@@ -85,6 +86,7 @@ export function RightPanel({
   onSaveEqProfile,
   onApplyEqProfile,
   onDeleteEqProfile,
+  onImportGraphicEq,
   onEqBandChange,
   onEqPreampChange,
   onEqPresetChange,
@@ -105,6 +107,9 @@ export function RightPanel({
   const [eqDialogOpen, setEqDialogOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileName, setProfileName] = useState('');
+  const [importingEq, setImportingEq] = useState(false);
+  const [importEqText, setImportEqText] = useState('');
+  const [importEqName, setImportEqName] = useState('');
   const eqDialogOpenerRef = useRef<HTMLButtonElement | null>(null);
   const eqDialogPanelRef = useRef<HTMLDivElement | null>(null);
   const t = getCopy(language);
@@ -778,18 +783,78 @@ export function RightPanel({
               <div className="space-y-1.5 pt-0.5">
                 <div className="flex items-center justify-between gap-2 px-0.5">
                   <span className="text-[11px] font-medium text-[#9e978c]">{t.eqProfiles}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSavingProfile((v) => !v);
-                      setProfileName('');
-                    }}
-                    className="inline-flex items-center gap-1 min-h-[30px] sm:min-h-[24px] px-2 rounded-md text-[11px] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-                  >
-                    <Plus className="h-3 w-3" aria-hidden="true" />
-                    <span>{t.saveProfile}</span>
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportingEq((v) => !v);
+                        setSavingProfile(false);
+                      }}
+                      className="inline-flex items-center gap-1 min-h-[30px] sm:min-h-[24px] px-2 rounded-md text-[11px] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                    >
+                      <Upload className="h-3 w-3" aria-hidden="true" />
+                      <span>{t.importEq}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavingProfile((v) => !v);
+                        setImportingEq(false);
+                        setProfileName('');
+                      }}
+                      className="inline-flex items-center gap-1 min-h-[30px] sm:min-h-[24px] px-2 rounded-md text-[11px] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                    >
+                      <Plus className="h-3 w-3" aria-hidden="true" />
+                      <span>{t.saveProfile}</span>
+                    </button>
+                  </div>
                 </div>
+
+                {importingEq && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (onImportGraphicEq(importEqText, importEqName.trim() || undefined)) {
+                        setImportEqText('');
+                        setImportEqName('');
+                        setImportingEq(false);
+                      }
+                    }}
+                    className="space-y-1.5"
+                  >
+                    <textarea
+                      autoFocus
+                      rows={3}
+                      value={importEqText}
+                      onChange={(e) => setImportEqText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setImportingEq(false);
+                        }
+                      }}
+                      placeholder={t.eqImportPlaceholder}
+                      className="w-full p-2 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.16)] font-mono text-[10px] text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60 resize-y"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={importEqName}
+                        onChange={(e) => setImportEqName(e.target.value)}
+                        placeholder={t.profileNamePlaceholder}
+                        maxLength={36}
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.16)] text-xs text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!importEqText.trim()}
+                        className="min-h-[32px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white disabled:opacity-45 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+                      >
+                        {t.applyEq}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {savingProfile && (
                   <form

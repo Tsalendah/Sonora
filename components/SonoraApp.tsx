@@ -53,6 +53,7 @@ import {
 } from '@/lib/db';
 import { IEM_TARGETS } from '@/lib/iem-targets';
 import { getCopy } from '@/lib/i18n';
+import { parseGraphicEq } from '@/lib/eq-import';
 import { searchOnlineCovers, type OnlineCoverCandidate } from '@/lib/cover';
 import { fetchOnlineLyrics, getCachedLyrics, saveCachedLyrics } from '@/lib/lyrics';
 import {
@@ -297,7 +298,9 @@ export function SonoraApp() {
     count: TRACK_PAGE_SIZE,
   });
   const [isAndroidApp, setIsAndroidApp] = useState(false);
-  const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState<string | null>(
+    process.env.NEXT_PUBLIC_APP_VERSION || null
+  );
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
@@ -730,6 +733,13 @@ export function SonoraApp() {
     () => tracks.find((t) => t.id === currentTrackId) ?? null,
     [tracks, currentTrackId]
   );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = currentTrack
+      ? `${currentTrack.title} - ${currentTrack.artist} · Sonora`
+      : 'Sonora';
+  }, [currentTrack]);
 
   const syncNativePlayback = useCallback(
     (overridePosSec?: number, overrideDurSec?: number, overrideIsPlaying?: boolean) => {
@@ -2088,24 +2098,37 @@ export function SonoraApp() {
           html_url?: string;
           assets?: Array<{ name?: string; browser_download_url?: string }>;
         };
+        const isDesktop =
+          typeof window !== 'undefined' &&
+          (window.location.protocol === 'app:' || /electron/i.test(navigator.userAgent));
+        const exe = json.assets?.find((a) => a.name?.toLowerCase().endsWith('.exe'));
         const apk = json.assets?.find((a) => a.name?.toLowerCase().endsWith('.apk'));
+        const chosenAsset = isDesktop ? (exe ?? apk) : apk;
         const releaseUrl = json.html_url || 'https://github.com/Tsalendah/Sonora/releases/latest';
         const match =
-          apk?.name?.match(/sonora-v([0-9]+(?:\.[0-9]+)*)\.apk/i) ||
-          json.name?.match(/v?([0-9]+(?:\.[0-9]+)+)/) ||
-          json.tag_name?.match(/v?([0-9]+(?:\.[0-9]+)+)/);
+          json.tag_name?.match(/v?([0-9]+(?:\.[0-9]+)+)/) ||
+          chosenAsset?.name?.match(/sonora-v([0-9]+(?:\.[0-9]+)*)/i) ||
+          json.name?.match(/v?([0-9]+(?:\.[0-9]+)+)/);
         const latestVersion = match?.[1] || '';
-        const currentVersion = appVersion ?? 'web';
+        const currentVersion = appVersion ?? process.env.NEXT_PUBLIC_APP_VERSION ?? '';
         const hasUpdate =
           latestVersion !== '' &&
-          currentVersion !== 'web' &&
+          currentVersion !== '' &&
           compareVersionStrings(latestVersion, currentVersion) > 0;
+        if (!currentVersion && latestVersion) {
+          showToast(
+            language === 'id'
+              ? `Versi terbaru tersedia: v${latestVersion}`
+              : `Latest release: v${latestVersion}`
+          );
+          return;
+        }
         info = {
-          currentVersion,
+          currentVersion: currentVersion || 'unknown',
           latestVersion: latestVersion || 'latest',
           hasUpdate,
-          apkName: apk?.name,
-          downloadUrl: apk?.browser_download_url || releaseUrl,
+          apkName: chosenAsset?.name,
+          downloadUrl: chosenAsset?.browser_download_url || releaseUrl,
           releaseUrl,
         };
       }
@@ -2122,7 +2145,7 @@ export function SonoraApp() {
     } finally {
       setCheckingUpdate(false);
     }
-  }, [appVersion, showToast]);
+  }, [appVersion, language, showToast]);
 
   const handleDownloadUpdate = useCallback(() => {
     if (!availableUpdate || downloadingUpdate) return;
@@ -2378,6 +2401,52 @@ export function SonoraApp() {
     setSavedEqProfiles((prev) => prev.filter((p) => p.id !== id));
     if (activeEqProfileId === id) setActiveEqProfileId(null);
     showToast(t.profileDeletedToast(target.name));
+  };
+
+  const handleImportGraphicEq = (raw: string, name?: string): boolean => {
+    const parsed = parseGraphicEq(raw);
+    if (!parsed) {
+      showToast(t.eqImportInvalidToast);
+      return false;
+    }
+    setCustomEq({ bands: [...parsed.bands], preamp: parsed.preamp });
+    setEq({
+      preset: 'custom',
+      bands: [...parsed.bands],
+      preamp: parsed.preamp,
+      bypass: false,
+    });
+    if (name && name.trim()) {
+      const trimmed = name.trim().slice(0, 36);
+      const existing = savedEqProfiles.find(
+        (p) => p.name.toLowerCase() === trimmed.toLowerCase()
+      );
+      if (existing) {
+        setSavedEqProfiles((prev) =>
+          prev.map((p) =>
+            p.id === existing.id
+              ? { ...p, name: trimmed, bands: [...parsed.bands], preamp: parsed.preamp }
+              : p
+          )
+        );
+        setActiveEqProfileId(existing.id);
+      } else {
+        const next: SavedEqProfile = {
+          id: `eqp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          name: trimmed,
+          bands: [...parsed.bands],
+          preamp: parsed.preamp,
+          createdAt: Date.now(),
+        };
+        setSavedEqProfiles((prev) => [...prev, next]);
+        setActiveEqProfileId(next.id);
+      }
+      showToast(t.profileSavedToast(trimmed));
+    } else {
+      setActiveEqProfileId(null);
+      showToast(t.eqImportedToast);
+    }
+    return true;
   };
 
   const handleLyricOffsetChange = (nextRaw: number) => {
@@ -2973,6 +3042,20 @@ export function SonoraApp() {
     );
   }, [tracks]);
 
+  const filteredArtistGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return artistGroups;
+    return artistGroups.filter((g) => g.name.toLowerCase().includes(q));
+  }, [artistGroups, searchQuery]);
+
+  const filteredAlbumGroups = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return albumGroups;
+    return albumGroups.filter(
+      (g) => g.name.toLowerCase().includes(q) || g.artist.toLowerCase().includes(q)
+    );
+  }, [albumGroups, searchQuery]);
+
   const handleSort = (field: SortField) => {
     if (sortField === field) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -3468,9 +3551,7 @@ export function SonoraApp() {
               </div>
             </div>
 
-            {activeView !== 'playlists' &&
-              !(activeView === 'artists' && selectedArtist === null) &&
-              !(activeView === 'albums' && selectedAlbum === null) && (
+            {activeView !== 'playlists' && (
               <>
               <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
                 <div className="relative flex-1 min-w-0">
@@ -3502,6 +3583,8 @@ export function SonoraApp() {
                   )}
                 </div>
 
+                {!(activeView === 'artists' && selectedArtist === null) &&
+                  !(activeView === 'albums' && selectedAlbum === null) && (
                 <div className="flex items-center gap-1 overflow-x-auto pb-0.5 sm:pb-0 shrink-0" role="group" aria-label="Filter by audio format">
                   {(['ALL', 'FLAC', 'MP3', 'WAV', 'M4A', 'OGG'] as const).map((fmt) => {
                     const active = formatFilter === fmt;
@@ -3523,8 +3606,11 @@ export function SonoraApp() {
                     );
                   })}
                 </div>
+                )}
               </div>
-              {filteredTracks.length > 0 && (
+              {!(activeView === 'artists' && selectedArtist === null) &&
+                !(activeView === 'albums' && selectedAlbum === null) &&
+                filteredTracks.length > 0 && (
                 <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -3620,14 +3706,16 @@ export function SonoraApp() {
               </button>
             )}
             {activeView === 'artists' && selectedArtist === null ? (
-              artistGroups.length === 0 ? (
+              filteredArtistGroups.length === 0 ? (
                 <div className="py-16 text-center">
                   <User className="h-8 w-8 text-[#9e978c] mx-auto mb-3" strokeWidth={1.5} aria-hidden="true" />
-                  <p className="text-sm text-[#9e978c]">{t.noArtistsYet}</p>
+                  <p className="text-sm text-[#9e978c]">
+                    {artistGroups.length === 0 ? t.noArtistsYet : t.emptyNoMatch}
+                  </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-                  {artistGroups.map((group) => (
+                  {filteredArtistGroups.map((group) => (
                     <button
                       key={group.name}
                       type="button"
@@ -3646,14 +3734,16 @@ export function SonoraApp() {
                 </div>
               )
             ) : activeView === 'albums' && selectedAlbum === null ? (
-              albumGroups.length === 0 ? (
+              filteredAlbumGroups.length === 0 ? (
                 <div className="py-16 text-center">
                   <Disc3 className="h-8 w-8 text-[#9e978c] mx-auto mb-3" strokeWidth={1.5} aria-hidden="true" />
-                  <p className="text-sm text-[#9e978c]">{t.noAlbumsYet}</p>
+                  <p className="text-sm text-[#9e978c]">
+                    {albumGroups.length === 0 ? t.noAlbumsYet : t.emptyNoMatch}
+                  </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
-                  {albumGroups.map((group) => (
+                  {filteredAlbumGroups.map((group) => (
                     <button
                       key={group.name}
                       type="button"
@@ -4196,6 +4286,7 @@ export function SonoraApp() {
           onSaveEqProfile={handleSaveEqProfile}
           onApplyEqProfile={handleApplyEqProfile}
           onDeleteEqProfile={handleDeleteEqProfile}
+          onImportGraphicEq={handleImportGraphicEq}
           onEqBandChange={handleEqBandChange}
           onEqPreampChange={handleEqPreampChange}
           onEqPresetChange={handleEqPresetChange}

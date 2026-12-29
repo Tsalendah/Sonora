@@ -405,7 +405,9 @@ export function Sidebar({
                   ? typeof updateProgress === 'number' && updateProgress > 0
                     ? `${updateProgress}%`
                     : '...'
-                  : t.downloadApk}
+                  : availableUpdate.apkName?.toLowerCase().endsWith('.exe')
+                    ? t.downloadExe
+                    : t.downloadApk}
               </span>
             </button>
           </div>

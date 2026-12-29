@@ -330,7 +330,7 @@ export function SonoraApp() {
   const importGenRef = useRef(0);
   const activeImportsRef = useRef(0);
   const pendingResumeRef = useRef<{ trackKey: string; time: number } | null>(null);
-  const pendingSeekRef = useRef<number | null>(null);
+  const pendingSeekRef = useRef<{ trackId: string; time: number } | null>(null);
   const switchingTrackRef = useRef(false);
   const sleepBaseVolRef = useRef<number>(0.82);
   const volumeRef = useRef<number>(0.82);
@@ -950,10 +950,13 @@ export function SonoraApp() {
   }, []);
   const persistLastPlayback = useCallback(() => {
     if (!hydratedRef.current || !currentTrack) return;
-    const t = audioRef.current?.currentTime ?? 0;
+    const el = audioRef.current;
+    const t = el?.currentTime ?? 0;
+    const dur = el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : currentTrack.duration;
+    const nearEnd = Boolean(el?.ended) || (dur > 0 && t >= dur - 3);
     void saveSetting(STORAGE_KEYS.lastPlayback, {
       trackKey: currentTrack.key,
-      time: Number.isFinite(t) && t > 0 ? Math.floor(t) : 0,
+      time: !nearEnd && Number.isFinite(t) && t > 0 ? Math.floor(t) : 0,
     });
   }, [currentTrack]);
 
@@ -971,14 +974,15 @@ export function SonoraApp() {
     };
   }, [persistLastPlayback, syncNativePlayback]);
 
-  // Restore last played track once matching tracks are loaded (without auto-playing)
+  // Restore last played track once a playable matching track is loaded (without auto-playing)
   useEffect(() => {
     const pending = pendingResumeRef.current;
     if (!pending || currentTrackId || tracks.length === 0) return;
-    const match = tracks.find((t) => t.key === pending.trackKey);
+    const match = tracks.find((t) => t.key === pending.trackKey && Boolean(t.url));
     if (!match) return;
     pendingResumeRef.current = null;
-    pendingSeekRef.current = pending.time > 0 ? pending.time : null;
+    pendingSeekRef.current =
+      pending.time > 0 ? { trackId: match.id, time: pending.time } : null;
     queueMicrotask(() => {
       setCurrentTrackId(match.id);
       setDuration(match.duration || 0);
@@ -1066,6 +1070,8 @@ export function SonoraApp() {
       setCurrentTrackId(track.id);
       setDuration(track.duration || 0);
       setPlaybackError(null);
+      pendingResumeRef.current = null;
+      pendingSeekRef.current = null;
       setRecentKeys((prev) => [track.key, ...prev.filter((k) => k !== track.key)].slice(0, 50));
 
       if (autoPlay) {
@@ -1077,7 +1083,6 @@ export function SonoraApp() {
       if (autoPlay && fadeSec > 0 && wasPlaying) {
         await audioEngine.fadeTo(0.0001, Math.min(0.65, fadeSec * 0.45));
         if (fadeGenRef.current !== myFade) {
-          switchingTrackRef.current = false;
           return;
         }
       }
@@ -1103,7 +1108,9 @@ export function SonoraApp() {
           audioEngine.setMasterGain(1);
           setIsPlaying(false);
         } finally {
-          switchingTrackRef.current = false;
+          if (fadeGenRef.current === myFade) {
+            switchingTrackRef.current = false;
+          }
         }
       }
     },
@@ -2976,18 +2983,33 @@ export function SonoraApp() {
 
   const handleMoveQueueTrack = (trackId: string, direction: 'up' | 'down') => {
     setQueueIds((prev) => {
-      const idx = prev.indexOf(trackId);
+      if (!currentTrackId) {
+        const idx = prev.indexOf(trackId);
+        if (idx < 0) return prev;
+        const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (swapIdx < 0 || swapIdx >= prev.length) return prev;
+        const next = [...prev];
+        [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+        return next;
+      }
+      const trackIdSet = new Set(tracksRef.current.map((t) => t.id));
+      const loadedIds = prev.filter((id) => trackIdSet.has(id));
+      const hiddenIds = prev.filter((id) => !trackIdSet.has(id));
+      const curIdx = loadedIds.indexOf(currentTrackId);
+      if (curIdx < 0) return prev;
+
+      const after = loadedIds.slice(curIdx + 1);
+      const before = loadedIds.slice(0, curIdx);
+      const upNextIds = repeat === 'all' ? [...after, ...before] : after;
+      const idx = upNextIds.indexOf(trackId);
       if (idx < 0) return prev;
       const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
-      if (swapIdx < 0 || swapIdx >= prev.length) return prev;
-      if (currentTrackId && (prev[idx] === currentTrackId || prev[swapIdx] === currentTrackId)) {
-        return prev;
-      }
-      const next = [...prev];
-      const tmp = next[idx];
-      next[idx] = next[swapIdx];
-      next[swapIdx] = tmp;
-      return next;
+      if (swapIdx < 0 || swapIdx >= upNextIds.length) return prev;
+      [upNextIds[idx], upNextIds[swapIdx]] = [upNextIds[swapIdx], upNextIds[idx]];
+
+      return repeat === 'all'
+        ? [currentTrackId, ...upNextIds, ...hiddenIds]
+        : [...before, currentTrackId, ...upNextIds, ...hiddenIds];
     });
   };
 
@@ -3255,8 +3277,11 @@ export function SonoraApp() {
               );
             }
             if (pendingSeekRef.current !== null) {
-              el.currentTime = clamp(pendingSeekRef.current, 0, d);
+              const targetSeek = pendingSeekRef.current;
               pendingSeekRef.current = null;
+              if (targetSeek.trackId === currentTrackId) {
+                el.currentTime = clamp(targetSeek.time, 0, Math.max(0, d - 1));
+              }
             }
             syncNativePlayback(el.currentTime, d);
           }

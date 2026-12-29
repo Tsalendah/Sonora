@@ -841,6 +841,12 @@ export function RightPanel({
                         type="text"
                         value={importEqName}
                         onChange={(e) => setImportEqName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Escape') {
+                            e.stopPropagation();
+                            setImportingEq(false);
+                          }
+                        }}
                         placeholder={t.profileNamePlaceholder}
                         maxLength={36}
                         className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.16)] text-xs text-[#f3efe6] placeholder:text-[#9e978c] focus:outline-none focus:ring-2 focus:ring-[#f3efe6]/60"

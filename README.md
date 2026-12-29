@@ -1,22 +1,33 @@
 # Sonora
 
-Client-side local music player built with Next.js, React, Tailwind CSS, and the Web Audio API. Everything runs in the browser with no backend, no account, and no API keys required.
+Client-side local music player built with Next.js, React, Tailwind CSS, and the Web Audio API, packaged for **Web**, **Android (Capacitor)**, and **Windows Desktop (Electron)**. Everything runs locally with no backend, no account, and no API keys required.
+
+## Downloads
+
+Get the latest Android APK (`.apk`) and Windows installer (`.exe`) from [GitHub Releases](https://github.com/Tsalendah/Sonora/releases/latest).
 
 ## Features
 
-- **Local audio playback:** FLAC, MP3, WAV, M4A, OGG, OPUS, and AAC via file picker, folder import, or drag-and-drop.
-- **Metadata & cover art:** Reads ID3v2 (MP3) and FLAC tags/embedded artwork locally and adapts the accent color to the current cover.
-- **10-band equalizer:** Web Audio API parametric EQ (32 Hz to 16 kHz) with preamp, bypass toggle, presets, and automatic `Custom` saving in `localStorage`.
+- **Local lossless playback:** FLAC, MP3, WAV, M4A, OGG, OPUS, and AAC via file picker, recursive folder import, or drag-and-drop. Audio is decoded natively without lossy transcoding.
+- **Metadata & cover art:** Reads ID3v2 (MP3) and FLAC tags/embedded artwork locally, adapts the accent color to the current cover, and includes a track `⋮` menu (**Info**, **Cover**, **Queue/Playlist**, **Delete**).
+- **Online cover art search:** Search and apply album covers via the iTunes Search API (no API key) with cached `https://` URLs stored in IndexedDB.
+- **10-band EQ & audio output:** Web Audio API parametric EQ (32 Hz to 16 kHz) with draggable response curve, preamp, bypass, AutoEQ, IEM target curves, multiple named custom profiles, **AutoEq/Wavelet `GraphicEQ:` import**, **Balance L/R**, **Stereo/Mono toggle**, and **Smooth Fade** transitions.
 - **Real-time visualizer:** Switchable spectrum `Bars` and `Wave` canvas modes.
-- **Synced lyrics:** Automatically pairs matching `.lrc` files on import or loads them manually; click any line to seek.
-- **Library & playlists:** Search, format filtering, sorting, Favorites, Recently Played, Queue, and `.m3u8` playlist export.
-- **OS MediaSession:** Hardware media key and lock-screen metadata support.
-- **In-app update (Android):** Check for Update downloads and installs the latest APK from GitHub Releases without leaving the app.
-- **Desktop (Electron):** `npm run electron:build` produces a Windows NSIS installer; user data lives on `D:\Sonora Data` (override via `SONORA_DATA_DIR`).
+- **Synced lyrics:** Auto-pairs matching `.lrc` files on import, fetches online lyrics via [lrclib.net](https://lrclib.net), supports per-track **offset adjustment (`-0.5s` / `+0.5s`)**, and click-to-seek.
+- **Library & persistence:** Persists library metadata, playlists, favorites, history, EQ profiles, lyric offsets, folder names, and cached cover URLs in **IndexedDB (Dexie)** with automatic `localStorage` migration and **JSON Backup/Restore**.
+- **Browsing & queue:** Views for folder name / All Tracks, **Artists**, **Albums**, Favorites, Recently Played, and Playlists (`.m3u8` export), plus Play All, Shuffle, Jump to Active, format filters, sorting, smart re-import, queue sync, reorder (up/down), and Clear Queue.
+- **Now Playing Sheet (mobile):** Full-screen player with **audio quality badge**, **cover swipe** (Next/Prev), and **inline synced/plain lyrics** toggle.
+- **Settings dialog:** Compact sidebar footer with Settings modal containing Language (`ID` / `EN`), **Min Import Length** (`All` / `15s+` / `30s+`), Backup/Restore JSON, and Clear Library.
+- **In-app update check:** Detects the latest GitHub Release on both Android (`.apk` download/install) and Windows Electron (`.exe` download).
+- **Android native integration:** SAF recursive folder persistence, `ACTION_VIEW` **"Open with"**, foreground notification/MediaSession controls, hardware volume sync, **Delete from Device** confirmation, and Back button navigation.
+- **Windows desktop (Electron):** Persistent `app://sonora/` origin (preserves IndexedDB across restarts), single-instance lock, remembered window bounds, **Windows system volume sync** (CoreAudio COM bridge), and user data on `D:\Sonora Data` (override via `SONORA_DATA_DIR`, fallback to `%APPDATA%`).
 
-## Android build (Capacitor)
+## Builds & Releases (GitHub Actions)
 
-The APK is built automatically by GitHub Actions on every push to `main` and published to the rolling `latest` release tag. To build locally:
+- Pushing a version tag (`v*`, e.g. `v1.8.7`) builds **both** the signed Android APK (`sonora-vX.Y.Z.apk`) and the Windows NSIS installer (`sonora-vX.Y.Z-setup-x64.exe`) and publishes them to the **`Latest`** GitHub Release.
+- Pushing to `main` builds the Android APK and updates the rolling `latest` pre-release tag without moving the `Latest` badge.
+
+### Local Android Build (Capacitor)
 
 ```bash
 npm run build
@@ -25,15 +36,7 @@ cd android
 ./gradlew assembleRelease
 ```
 
-Signed release APKs require the `SONORA_KEYSTORE_PATH`, `SONORA_KEYSTORE_PASSWORD`, `SONORA_KEY_ALIAS`, and `SONORA_KEY_PASSWORD` secrets (or local equivalents via `SONORA_VERSION_NAME` / `SONORA_VERSION_CODE` env vars).
-
-## Online lyrics (LRCLIB)
-
-The "Online" button in the lyrics panel searches [lrclib.net](https://lrclib.net) using the track's title, artist, and duration. It works best when files have proper ID3/FLAC tags (or "Artist - Title" filenames), since the API matches on metadata rather than audio content.
-
-## Internationalization
-
-The UI supports English and Bahasa Indonesia; switch it from the sidebar language menu.
+Signed release APKs require `SONORA_KEYSTORE_PATH`, `SONORA_KEYSTORE_PASSWORD`, `SONORA_KEY_ALIAS`, and `SONORA_KEY_PASSWORD` (plus optional `SONORA_VERSION_NAME` / `SONORA_VERSION_CODE`).
 
 ## Keyboard Shortcuts
 
@@ -43,6 +46,10 @@ The UI supports English and Bahasa Indonesia; switch it from the sidebar languag
 | `Left` / `Right` | Seek -5s / +5s |
 | `Up` / `Down` | Volume +5% / -5% |
 | `M` | Mute / Unmute |
+| `/` | Focus search |
+| `N` / `P` | Next / Previous track |
+| `L` | Toggle Lyrics panel |
+| `Esc` | Close active dialog/menu/panel |
 
 ## Quick Start
 
@@ -53,14 +60,14 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000 in your browser. No environment variables or `GEMINI_API_KEY` are needed.
+Open http://localhost:3000 in your browser. No environment variables or API keys are needed.
 
 ## Scripts
 
-- `npm run dev` — Start the development server
-- `npm run build` — Run linting, typechecking, and build for production
-- `npm start` — Run the production build
-- `npm run lint` — Run ESLint
-- `npm test` — Run unit tests for the metadata, `.lrc`, and `.m3u8` parsers (`node --test`)
-- `npm run electron:dev` — Run the Electron desktop wrapper in dev mode
-- `npm run electron:build` — Build the Windows installer with electron-builder
+- `npm run dev` - Start the development server
+- `npm run build` - Run linting, typechecking, and build the static export (`out/`)
+- `npm start` - Serve the production build
+- `npm run lint` - Run ESLint
+- `npm test` - Run unit tests (`node --test tests/*.test.mjs`)
+- `npm run electron:dev` - Run the Electron desktop app in dev mode
+- `npm run electron:build` - Build the Windows NSIS installer with `electron-builder`

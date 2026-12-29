@@ -55,6 +55,12 @@ import { IEM_TARGETS } from '@/lib/iem-targets';
 import { getCopy } from '@/lib/i18n';
 import { parseGraphicEq } from '@/lib/eq-import';
 import { searchOnlineCovers, type OnlineCoverCandidate } from '@/lib/cover';
+import {
+  getDesktopSystemVolume,
+  isDesktopWithSystemVolume,
+  onDesktopVolumeChanged,
+  setDesktopSystemVolume,
+} from '@/lib/desktop-volume';
 import { fetchOnlineLyrics, getCachedLyrics, saveCachedLyrics } from '@/lib/lyrics';
 import {
   collectDroppedFiles,
@@ -298,6 +304,7 @@ export function SonoraApp() {
     count: TRACK_PAGE_SIZE,
   });
   const [isAndroidApp, setIsAndroidApp] = useState(false);
+  const desktopSysVolRef = useRef(false);
   const [appVersion, setAppVersion] = useState<string | null>(
     process.env.NEXT_PUBLIC_APP_VERSION || null
   );
@@ -465,7 +472,7 @@ export function SonoraApp() {
         if (snapshot && snapshot.favorites.length > 0) setFavoriteKeys(snapshot.favorites);
         if (snapshot && snapshot.recent.length > 0) setRecentKeys(snapshot.recent);
         if (snapshot && snapshot.playlists.length > 0) setPlaylists(snapshot.playlists);
-        if (!isNativeAndroid()) {
+        if (!isNativeAndroid() && !desktopSysVolRef.current) {
           const savedVol = readSetting<number>(STORAGE_KEYS.volume);
           if (typeof savedVol === 'number' && Number.isFinite(savedVol)) {
             setVolume(clamp(savedVol, 0, 1));
@@ -612,11 +619,13 @@ export function SonoraApp() {
     mutedRef.current = muted;
     if (volume > 0) lastNonZeroVolRef.current = volume;
     if (audioRef.current) {
-      // On Android, hardware STREAM_MUSIC already controls output loudness; keep
-      // the HTMLAudioElement at unity gain unless muted so we don't attenuate twice.
-      audioRef.current.volume = muted ? 0 : isNativeAndroid() ? 1 : volume;
+      // On Android and Windows Electron with system volume sync, OS master volume
+      // already controls output loudness; keep HTMLAudioElement at unity gain
+      // unless muted so we don't attenuate twice.
+      const hwVol = isNativeAndroid() || desktopSysVolRef.current;
+      audioRef.current.volume = muted ? 0 : hwVol ? 1 : volume;
     }
-    if (!hydratedRef.current || isNativeAndroid()) return;
+    if (!hydratedRef.current || isNativeAndroid() || desktopSysVolRef.current) return;
     void saveSetting(STORAGE_KEYS.volume, volume);
   }, [volume, muted]);
 
@@ -626,6 +635,8 @@ export function SonoraApp() {
     setVolume(clamped);
     if (isNativeAndroid()) {
       setNativeSystemVolume(clamped).catch(() => {});
+    } else if (desktopSysVolRef.current) {
+      void setDesktopSystemVolume(clamped);
     }
   }, []);
 
@@ -642,7 +653,38 @@ export function SonoraApp() {
     }
     if (isNativeAndroid()) {
       setNativeSystemVolume(nextMuted ? 0 : targetVol).catch(() => {});
+    } else if (desktopSysVolRef.current) {
+      void setDesktopSystemVolume(nextMuted ? 0 : targetVol);
     }
+  }, []);
+
+  // Sync Windows desktop system master volume back to app (OS -> app only).
+  useEffect(() => {
+    if (!isDesktopWithSystemVolume()) return;
+    let disposed = false;
+    const applySysVol = (sysVol: number) => {
+      const clamped = clamp(sysVol, 0, 1);
+      if (!desktopSysVolRef.current) {
+        desktopSysVolRef.current = true;
+        if (audioRef.current) {
+          audioRef.current.volume = clamped === 0 ? 0 : 1;
+        }
+      }
+      setVolume(clamped);
+      setMuted(clamped === 0);
+    };
+    void getDesktopSystemVolume().then((sysVol) => {
+      if (!disposed && sysVol !== null) {
+        applySysVol(sysVol);
+      }
+    });
+    const off = onDesktopVolumeChanged((sysVol) => {
+      if (!disposed) applySysVol(sysVol);
+    });
+    return () => {
+      disposed = true;
+      off();
+    };
   }, []);
 
   // Sync Android system media volume back to app (phone -> app only).
@@ -1045,7 +1087,7 @@ export function SonoraApp() {
       } else {
         el.currentTime = 0;
       }
-      el.volume = muted ? 0 : isNativeAndroid() ? 1 : volume;
+      el.volume = muted ? 0 : isNativeAndroid() || desktopSysVolRef.current ? 1 : volume;
 
       if (autoPlay) {
         try {
@@ -2759,7 +2801,7 @@ export function SonoraApp() {
     (mode: 'off' | 'end-of-track' | number) => {
       setSleepMenuOpen(false);
       if (audioRef.current) {
-        audioRef.current.volume = muted ? 0 : isNativeAndroid() ? 1 : volume;
+        audioRef.current.volume = muted ? 0 : isNativeAndroid() || desktopSysVolRef.current ? 1 : volume;
       }
       if (mode === 'off') {
         setSleepMode('off');
@@ -2775,7 +2817,7 @@ export function SonoraApp() {
         showToast('Stopping at end of track');
         return;
       }
-      sleepBaseVolRef.current = isNativeAndroid() ? 1 : volume;
+      sleepBaseVolRef.current = isNativeAndroid() || desktopSysVolRef.current ? 1 : volume;
       setSleepMode('timer');
       setSleepEndsAt(Date.now() + mode * 60_000);
       setSleepRemainingSec(mode * 60);

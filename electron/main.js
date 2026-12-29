@@ -1,10 +1,11 @@
 // Electron main process for Sonora desktop.
 // Serves the Next.js static export (out/) via a stable app://sonora/ origin so
 // IndexedDB (Dexie), localStorage, playlists, and EQ profiles persist across restarts.
-const {app, BrowserWindow, shell, Menu, protocol, net} = require('electron');
+const {app, BrowserWindow, shell, Menu, protocol, net, ipcMain} = require('electron');
 const fs = require('fs');
 const path = require('path');
 const {pathToFileURL} = require('url');
+const {createWindowsVolumeBridge} = require('./win-volume');
 
 const ROOT = path.join(__dirname, '..', 'out');
 const APP_SCHEME = 'app';
@@ -129,6 +130,7 @@ function resolveStaticFile(urlPath) {
 }
 
 let mainWindow = null;
+let volumeBridge = null;
 
 function createWindow() {
   const saved = loadWindowState();
@@ -143,6 +145,7 @@ function createWindow() {
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -198,6 +201,14 @@ if (!gotSingleInstanceLock) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
 
+    volumeBridge = createWindowsVolumeBridge((vol) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('sonora:volume-changed', vol);
+      }
+    });
+    ipcMain.handle('sonora:get-system-volume', () => volumeBridge.getVolume());
+    ipcMain.handle('sonora:set-system-volume', (_event, vol) => volumeBridge.setVolume(vol));
+
     protocol.handle(APP_SCHEME, async (request) => {
       const parsed = new URL(request.url);
       if (parsed.hostname !== APP_HOST) {
@@ -227,6 +238,13 @@ if (!gotSingleInstanceLock) {
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
+  });
+
+  app.on('will-quit', () => {
+    if (volumeBridge) {
+      volumeBridge.dispose();
+      volumeBridge = null;
+    }
   });
 
   app.on('window-all-closed', () => {

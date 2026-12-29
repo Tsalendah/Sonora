@@ -180,6 +180,9 @@ export interface Copy {
   moveDown: string;
   skipShortAudio: string;
   skipShortOff: string;
+  skipShortHint: string;
+  settings: string;
+  backupRestoreLabel: string;
   playAll: string;
   shuffleAll: string;
   jumpToCurrent: string;
@@ -372,8 +375,11 @@ const EN: Copy = {
   queueClearedToast: 'Queue cleared',
   moveUp: 'Move up',
   moveDown: 'Move down',
-  skipShortAudio: 'Min Length',
+  skipShortAudio: 'Min Import Length',
   skipShortOff: 'All',
+  skipShortHint: 'Skip short clips like notifications or voice notes during import.',
+  settings: 'Settings',
+  backupRestoreLabel: 'Library Data',
   playAll: 'Play All',
   shuffleAll: 'Shuffle',
   jumpToCurrent: 'Now Playing',
@@ -566,8 +572,11 @@ const ID: Copy = {
   queueClearedToast: 'Antrean dibersihkan',
   moveUp: 'Naikkan',
   moveDown: 'Turunkan',
-  skipShortAudio: 'Durasi Min',
+  skipShortAudio: 'Durasi Minimum Impor',
   skipShortOff: 'Semua',
+  skipShortHint: 'Lewati audio pendek seperti notifikasi atau voice note saat impor.',
+  settings: 'Pengaturan',
+  backupRestoreLabel: 'Data Library',
   playAll: 'Putar Semua',
   shuffleAll: 'Acak',
   jumpToCurrent: 'Ke Lagu Aktif',

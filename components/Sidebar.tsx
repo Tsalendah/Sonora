@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   FolderOpen,
   FileAudio,
@@ -19,6 +19,7 @@ import {
   ArrowUpCircle,
   Languages,
   Filter,
+  Settings,
 } from 'lucide-react';
 import { getCopy } from '@/lib/i18n';
 import type { AppUpdateInfo } from '@/lib/native-folder';
@@ -97,6 +98,19 @@ export function Sidebar({
   const t = getCopy(language);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [settingsOpen]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -309,73 +323,9 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="p-3 border-t border-[rgba(243,239,230,0.08)] space-y-2">
-        <div className="flex items-center justify-between gap-2 px-2">
-          <span className="flex items-center gap-2 text-xs text-[#b8b1a6] min-w-0">
-            <Filter className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{t.skipShortAudio}</span>
-          </span>
-          <div
-            role="group"
-            aria-label={t.skipShortAudio}
-            className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.1)] shrink-0"
-          >
-            {([0, 15, 30] as const).map((sec) => {
-              const active = minImportDuration === sec;
-              return (
-                <button
-                  key={sec}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onMinImportDurationChange(sec)}
-                  className={cn(
-                    'min-h-[32px] lg:min-h-[24px] px-2 rounded-sm font-mono text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
-                    active
-                      ? 'bg-[#f3efe6] text-[#0e0e0d] font-medium'
-                      : 'text-[#b8b1a6] hover:text-[#f3efe6]'
-                  )}
-                >
-                  {sec === 0 ? t.skipShortOff : `${sec}s+`}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 px-2">
-          <span className="flex items-center gap-2 text-xs text-[#b8b1a6] min-w-0">
-            <Languages className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{t.languageLabel}</span>
-          </span>
-          <div
-            role="group"
-            aria-label={t.languageLabel}
-            className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.1)] shrink-0"
-          >
-            {(['id', 'en'] as const).map((code) => {
-              const active = language === code;
-              return (
-                <button
-                  key={code}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onLanguageChange(code)}
-                  className={cn(
-                    'min-h-[36px] lg:min-h-[26px] px-2.5 rounded-sm font-mono text-[11px] uppercase transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
-                    active
-                      ? 'bg-[#f3efe6] text-[#0e0e0d] font-medium'
-                      : 'text-[#b8b1a6] hover:text-[#f3efe6]'
-                  )}
-                >
-                  {code}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
+      <div className="p-3 border-t border-[rgba(243,239,230,0.08)] space-y-1.5">
         {availableUpdate?.hasUpdate && onDownloadUpdate && (
-          <div className="rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] p-2.5 space-y-2">
+          <div className="rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] p-2.5 space-y-2 mb-1">
             <p className="text-xs font-medium text-[#f3efe6] truncate">
               {t.updateAvailable(availableUpdate.latestVersion)}
             </p>
@@ -413,30 +363,17 @@ export function Sidebar({
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-1.5 px-1">
-          <button
-            type="button"
-            onClick={() => {
-              onExportBackup();
-              onCloseMobile();
-            }}
-            className="flex items-center justify-center gap-1.5 min-h-[38px] lg:min-h-[30px] px-2 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.08)] text-[11px] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-          >
-            <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{t.backupData}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onImportBackup();
-              onCloseMobile();
-            }}
-            className="flex items-center justify-center gap-1.5 min-h-[38px] lg:min-h-[30px] px-2 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.08)] text-[11px] text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-          >
-            <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
-            <span className="truncate">{t.restoreData}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            onCloseMobile();
+            setSettingsOpen(true);
+          }}
+          className="w-full flex items-center gap-2 min-h-[44px] lg:min-h-[36px] px-3 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+        >
+          <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{t.settings}</span>
+        </button>
 
         {onCheckForUpdate && (
           <button
@@ -458,17 +395,6 @@ export function Sidebar({
             )}
           </button>
         )}
-
-        {totalTracks > 0 && (
-          <button
-            type="button"
-            onClick={onClearLibrary}
-            className="w-full flex items-center justify-center gap-2 min-h-[44px] lg:min-h-[36px] px-3 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{t.clearLibrary}</span>
-          </button>
-        )}
       </div>
     </div>
   );
@@ -485,6 +411,149 @@ export function Sidebar({
             aria-hidden="true"
           />
           <aside className="relative w-72 max-w-[84vw] h-full shadow-2xl">{content}</aside>
+        </div>
+      )}
+
+      {settingsOpen && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-4"
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sonora-settings-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Settings className="h-4 w-4 text-[#b8b1a6] shrink-0" aria-hidden="true" />
+                <h2 id="sonora-settings-title" className="text-sm font-semibold text-[#f3efe6] truncate">
+                  {t.settings}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                aria-label={t.close}
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-4 divide-y divide-[rgba(243,239,230,0.08)]">
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-2 text-xs text-[#f3efe6] min-w-0">
+                  <Languages className="h-4 w-4 text-[#9e978c] shrink-0" aria-hidden="true" />
+                  <span>{t.languageLabel}</span>
+                </span>
+                <div
+                  role="group"
+                  aria-label={t.languageLabel}
+                  className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.1)] shrink-0"
+                >
+                  {(['id', 'en'] as const).map((code) => {
+                    const active = language === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onLanguageChange(code)}
+                        className={cn(
+                          'min-h-[36px] sm:min-h-[30px] px-3 rounded-sm font-mono text-xs uppercase transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                          active
+                            ? 'bg-[#f3efe6] text-[#0e0e0d] font-medium'
+                            : 'text-[#b8b1a6] hover:text-[#f3efe6]'
+                        )}
+                      >
+                        {code}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-4 space-y-2">
+                <div className="flex items-center gap-2 text-xs text-[#f3efe6]">
+                  <Filter className="h-4 w-4 text-[#9e978c] shrink-0" aria-hidden="true" />
+                  <span>{t.skipShortAudio}</span>
+                </div>
+                <p className="text-[11px] text-[#9e978c] leading-relaxed">{t.skipShortHint}</p>
+                <div
+                  role="group"
+                  aria-label={t.skipShortAudio}
+                  className="grid grid-cols-3 gap-1 p-0.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.1)]"
+                >
+                  {([0, 15, 30] as const).map((sec) => {
+                    const active = minImportDuration === sec;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onMinImportDurationChange(sec)}
+                        className={cn(
+                          'min-h-[38px] sm:min-h-[32px] px-2 rounded-sm font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                          active
+                            ? 'bg-[#f3efe6] text-[#0e0e0d] font-medium'
+                            : 'text-[#b8b1a6] hover:text-[#f3efe6]'
+                        )}
+                      >
+                        {sec === 0 ? t.skipShortOff : `${sec}s+`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-4 space-y-2">
+                <p className="text-xs text-[#f3efe6]">{t.backupRestoreLabel}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onExportBackup();
+                      setSettingsOpen(false);
+                    }}
+                    className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t.backupData}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onImportBackup();
+                      setSettingsOpen(false);
+                    }}
+                    className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t.restoreData}</span>
+                  </button>
+                </div>
+              </div>
+
+              {totalTracks > 0 && (
+                <div className="pt-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      onClearLibrary();
+                    }}
+                    className="w-full flex items-center justify-center gap-2 min-h-[40px] sm:min-h-[36px] px-3 rounded-md border border-rose-400/25 text-xs font-medium text-rose-300 hover:bg-rose-500/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/70"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{t.clearLibrary}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </>

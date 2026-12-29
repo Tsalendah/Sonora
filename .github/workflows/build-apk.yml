@@ -122,13 +122,11 @@ jobs:
               gh release upload latest "$APK_NAME" --clobber
               gh release edit latest \
                 --title "Sonora v$APP_VERSION (Latest)" \
-                --notes "Automated Android APK build ($APK_NAME, commit $SHORT_SHA)." \
-                --latest
+                --notes "Automated Android APK build ($APK_NAME, commit $SHORT_SHA)."
             else
               gh release create latest "$APK_NAME" \
                 --title "Sonora v$APP_VERSION (Latest)" \
-                --notes "Automated Android APK build ($APK_NAME, commit $SHORT_SHA)." \
-                --latest
+                --notes "Automated Android APK build ($APK_NAME, commit $SHORT_SHA)."
             fi
           fi
 

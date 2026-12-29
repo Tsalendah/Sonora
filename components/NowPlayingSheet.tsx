@@ -40,6 +40,8 @@ interface NowPlayingSheetProps {
   accent: DominantColor;
   sleepLabel: string | null;
   lyricOffset?: number;
+  fetchingLyrics?: boolean;
+  onFetchOnlineLyrics?: () => void;
   onTogglePlay: () => void;
   onPrev: () => void;
   onNext: () => void;
@@ -69,6 +71,8 @@ export function NowPlayingSheet({
   accent,
   sleepLabel,
   lyricOffset = 0,
+  fetchingLyrics = false,
+  onFetchOnlineLyrics,
   onTogglePlay,
   onPrev,
   onNext,
@@ -218,88 +222,99 @@ export function NowPlayingSheet({
       </div>
 
       {/* Main body */}
-      <div className="flex-1 flex flex-col items-center justify-center px-6 py-6 sm:py-10 gap-6 max-w-md w-full mx-auto">
-        {showLyrics ? (
-          <div className="allow-select w-full h-[260px] sm:h-[300px] rounded-lg bg-[#141412] border border-[rgba(243,239,230,0.08)] overflow-y-auto px-4 py-6">
-            {currentTrack.lyrics && currentTrack.lyrics.length > 0 ? (
-              <div className="space-y-1.5">
-                {currentTrack.lyrics.map((line, i) => {
-                  const active = i === activeLyricIndex;
-                  const past = activeLyricIndex >= 0 && i < activeLyricIndex;
-                  return (
-                    <button
-                      key={`${line.time}-${i}`}
-                      ref={active ? activeLyricRef : null}
-                      type="button"
-                      onClick={() => onSeek(Math.max(0, line.time - lyricOffset))}
-                      className={cn(
-                        'w-full text-left px-2.5 py-1.5 rounded-md border-l-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
-                        active
-                          ? 'text-[#f3efe6] bg-[#1d1c19] font-semibold'
-                          : past
-                            ? 'border-transparent text-[#9e978c] hover:text-[#f3efe6]'
-                            : 'border-transparent text-[#b8b1a6] hover:text-[#f3efe6]'
-                      )}
-                      style={active ? { borderLeftColor: accentCss } : undefined}
-                    >
-                      <span className="text-sm leading-relaxed">{line.text}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : currentTrack.plainLyrics ? (
-              <p className="whitespace-pre-line text-sm text-[#e3ddd2] leading-7">
-                {currentTrack.plainLyrics}
-              </p>
-            ) : (
-              <div className="h-full flex flex-col items-center justify-center text-center gap-3">
-                <p className="text-xs text-[#9e978c]">{t.noLyricsLoaded}</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowLyrics(false);
-                    onOpenPanelTab('lyrics');
-                  }}
-                  className="min-h-[36px] px-3.5 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
-                >
-                  {t.searchOnline}
-                </button>
-              </div>
-            )}
-          </div>
-        ) : (
+      <div className="flex-1 flex flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center justify-center px-6 lg:px-10 py-6 sm:py-10 gap-6 lg:gap-14 max-w-md lg:max-w-5xl w-full mx-auto">
+        {/* Artwork (stays visible on desktop even while lyrics are open) */}
+        <div
+          onPointerDown={handleCoverPointerDown}
+          onPointerMove={handleCoverPointerMove}
+          onPointerUp={finishCoverSwipe}
+          onPointerCancel={finishCoverSwipe}
+          className={cn(
+            'w-full max-w-[260px] sm:max-w-[300px] lg:max-w-[400px] aspect-square mx-auto touch-pan-y select-none cursor-grab active:cursor-grabbing',
+            showLyrics && 'hidden lg:block'
+          )}
+        >
           <div
-            onPointerDown={handleCoverPointerDown}
-            onPointerMove={handleCoverPointerMove}
-            onPointerUp={finishCoverSwipe}
-            onPointerCancel={finishCoverSwipe}
-            className="w-full max-w-[260px] sm:max-w-[300px] aspect-square touch-pan-y select-none cursor-grab active:cursor-grabbing"
+            className="w-full h-full"
+            style={{
+              transform: `translateX(${dragOffsetX}px)`,
+              opacity: dragOffsetX === 0 ? 1 : Math.max(0.65, 1 - Math.abs(dragOffsetX) / 220),
+              transition: dragOffsetX === 0 ? 'transform 180ms ease-out, opacity 180ms ease-out' : 'none',
+            }}
           >
-            <div
-              className="w-full h-full"
-              style={{
-                transform: `translateX(${dragOffsetX}px)`,
-                opacity: dragOffsetX === 0 ? 1 : Math.max(0.65, 1 - Math.abs(dragOffsetX) / 220),
-                transition: dragOffsetX === 0 ? 'transform 180ms ease-out, opacity 180ms ease-out' : 'none',
-              }}
-            >
-              <CoverArt
-                src={currentTrack.coverUrl}
-                alt={currentTrack.title}
-                size="lg"
-                className="w-full h-full rounded-lg border-[rgba(243,239,230,0.12)] pointer-events-none"
-              />
-            </div>
+            <CoverArt
+              src={currentTrack.coverUrl}
+              alt={currentTrack.title}
+              size="lg"
+              className="w-full h-full rounded-lg lg:rounded-xl border-[rgba(243,239,230,0.12)] lg:shadow-2xl pointer-events-none"
+            />
           </div>
-        )}
+        </div>
+
+        {/* Right column on desktop: optional lyrics + track details + controls */}
+        <div className="w-full flex flex-col gap-6 lg:gap-5">
+          {showLyrics && (
+            <div className="allow-select w-full h-[260px] sm:h-[300px] lg:h-[260px] rounded-lg bg-[#141412] border border-[rgba(243,239,230,0.08)] overflow-y-auto px-4 py-6">
+              {currentTrack.lyrics && currentTrack.lyrics.length > 0 ? (
+                <div className="space-y-1.5">
+                  {currentTrack.lyrics.map((line, i) => {
+                    const active = i === activeLyricIndex;
+                    const past = activeLyricIndex >= 0 && i < activeLyricIndex;
+                    return (
+                      <button
+                        key={`${line.time}-${i}`}
+                        ref={active ? activeLyricRef : null}
+                        type="button"
+                        onClick={() => onSeek(Math.max(0, line.time - lyricOffset))}
+                        className={cn(
+                          'w-full text-left px-2.5 py-1.5 rounded-md border-l-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                          active
+                            ? 'text-[#f3efe6] bg-[#1d1c19] font-semibold'
+                            : past
+                              ? 'border-transparent text-[#9e978c] hover:text-[#f3efe6]'
+                              : 'border-transparent text-[#b8b1a6] hover:text-[#f3efe6]'
+                        )}
+                        style={active ? { borderLeftColor: accentCss } : undefined}
+                      >
+                        <span className="text-sm leading-relaxed">{line.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : currentTrack.plainLyrics ? (
+                <p className="whitespace-pre-line text-sm text-[#e3ddd2] leading-7">
+                  {currentTrack.plainLyrics}
+                </p>
+              ) : (
+                <div className="h-full flex flex-col items-center justify-center text-center gap-3">
+                  <p className="text-xs text-[#9e978c]">{t.noLyricsLoaded}</p>
+                  <button
+                    type="button"
+                    disabled={fetchingLyrics}
+                    onClick={() => {
+                      if (onFetchOnlineLyrics) {
+                        onFetchOnlineLyrics();
+                      } else {
+                        setShowLyrics(false);
+                        onOpenPanelTab('lyrics');
+                      }
+                    }}
+                    className="min-h-[36px] px-3.5 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+                  >
+                    {fetchingLyrics ? t.searching : t.searchOnline}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
         {/* Metadata + favorite */}
         <div className="w-full flex items-center justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold text-[#f3efe6] truncate leading-snug">
+            <h2 className="font-[family-name:var(--font-display)] text-xl lg:text-3xl font-semibold text-[#f3efe6] truncate leading-snug tracking-tight">
               {currentTrack.title}
             </h2>
-            <p className="text-sm text-[#b8b1a6] truncate mt-0.5">{currentTrack.artist}</p>
+            <p className="text-sm lg:text-base text-[#b8b1a6] truncate mt-0.5">{currentTrack.artist}</p>
             <p className="text-xs text-[#9e978c] truncate mt-0.5">{currentTrack.album}</p>
             {techLine && (
               <span
@@ -480,6 +495,7 @@ export function NowPlayingSheet({
             <Moon className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="font-mono tabular-nums">{sleepLabel ?? t.timer}</span>
           </button>
+        </div>
         </div>
       </div>
     </div>

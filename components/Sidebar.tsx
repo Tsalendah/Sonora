@@ -216,7 +216,9 @@ export function Sidebar({
                 <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span className="truncate">{label}</span>
               </span>
-              <span className="font-mono text-xs tabular-nums text-[#9e978c]">{count}</span>
+              {count > 0 && (
+                <span className="font-mono text-xs tabular-nums text-[#9e978c]">{count}</span>
+              )}
             </button>
           );
         })}
@@ -369,32 +371,18 @@ export function Sidebar({
             onCloseMobile();
             setSettingsOpen(true);
           }}
-          className="w-full flex items-center gap-2 min-h-[44px] lg:min-h-[36px] px-3 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+          className="w-full flex items-center justify-between gap-2 min-h-[44px] lg:min-h-[36px] px-3 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
         >
-          <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate">{t.settings}</span>
-        </button>
-
-        {onCheckForUpdate && (
-          <button
-            type="button"
-            disabled={checkingUpdate}
-            onClick={onCheckForUpdate}
-            className="w-full flex items-center justify-between gap-2 min-h-[44px] lg:min-h-[36px] px-3 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <ArrowUpCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="truncate">
-                {checkingUpdate ? t.checkingUpdate : t.checkForUpdate}
-              </span>
+          <span className="flex items-center gap-2 min-w-0">
+            <Settings className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t.settings}</span>
+          </span>
+          {appVersion && (
+            <span className="font-mono text-[11px] tabular-nums text-[#9e978c] shrink-0">
+              v{appVersion}
             </span>
-            {appVersion && (
-              <span className="font-mono text-[11px] tabular-nums text-[#9e978c] shrink-0">
-                v{appVersion}
-              </span>
-            )}
-          </button>
-        )}
+          )}
+        </button>
       </div>
     </div>
   );
@@ -536,6 +524,29 @@ export function Sidebar({
                   </button>
                 </div>
               </div>
+
+              {onCheckForUpdate && (
+                <div className="pt-4">
+                  <button
+                    type="button"
+                    disabled={checkingUpdate}
+                    onClick={onCheckForUpdate}
+                    className="w-full flex items-center justify-between gap-2 min-h-[40px] sm:min-h-[34px] px-3 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] text-xs text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <ArrowUpCircle className="h-3.5 w-3.5 text-[#9e978c] shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        {checkingUpdate ? t.checkingUpdate : t.checkForUpdate}
+                      </span>
+                    </span>
+                    {appVersion && (
+                      <span className="font-mono text-[11px] tabular-nums text-[#9e978c] shrink-0">
+                        v{appVersion}
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
 
               {totalTracks > 0 && (
                 <div className="pt-4">

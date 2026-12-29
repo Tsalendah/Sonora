@@ -243,7 +243,7 @@ export function Visualizer({ isPlaying, mode, accent, language, onModeChange, on
           </button>
         </div>
       </div>
-      <canvas ref={canvasRef} className="w-full h-24 sm:h-28 block" role="img" aria-label="Real-time audio spectrum visualizer" />
+      <canvas ref={canvasRef} className="w-full h-20 sm:h-24 block" role="img" aria-label="Real-time audio spectrum visualizer" />
     </div>
   );
 }

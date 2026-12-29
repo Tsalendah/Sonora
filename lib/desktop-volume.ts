@@ -1,7 +1,12 @@
+import type { NativeFolderResult } from './native-folder';
+
 interface SonoraDesktopBridge {
   getSystemVolume(): Promise<number | null>;
   setSystemVolume(volume: number): Promise<boolean>;
   onVolumeChanged(handler: (volume: number) => void): () => void;
+  pickFolder?(): Promise<NativeFolderResult>;
+  restoreFolders?(): Promise<NativeFolderResult>;
+  clearFolders?(): Promise<{ ok: boolean }>;
 }
 
 declare global {
@@ -37,4 +42,25 @@ export async function setDesktopSystemVolume(volume: number): Promise<boolean> {
 export function onDesktopVolumeChanged(handler: (volume: number) => void): () => void {
   if (!isDesktopWithSystemVolume()) return () => {};
   return window.sonoraDesktop!.onVolumeChanged(handler);
+}
+
+export function isDesktopWithFolders(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.sonoraDesktop?.pickFolder === 'function' &&
+    typeof window.sonoraDesktop?.restoreFolders === 'function' &&
+    typeof window.sonoraDesktop?.clearFolders === 'function'
+  );
+}
+
+export function pickDesktopFolder(): Promise<NativeFolderResult> {
+  return window.sonoraDesktop!.pickFolder!();
+}
+
+export function restoreDesktopFolders(): Promise<NativeFolderResult> {
+  return window.sonoraDesktop!.restoreFolders!();
+}
+
+export function clearDesktopFolders(): Promise<{ ok: boolean }> {
+  return window.sonoraDesktop!.clearFolders!();
 }

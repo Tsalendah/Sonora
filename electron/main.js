@@ -1,12 +1,20 @@
 // Electron main process for Sonora desktop.
 // Serves the Next.js static export (out/) via a stable app://sonora/ origin so
 // IndexedDB (Dexie), localStorage, playlists, and EQ profiles persist across restarts.
-const {app, BrowserWindow, shell, Menu, protocol, net, ipcMain} = require('electron');
+const {app, BrowserWindow, shell, Menu, protocol, net, ipcMain, dialog} = require('electron');
 const fs = require('fs');
 const path = require('path');
 const {pathToFileURL} = require('url');
 const {createWindowsVolumeBridge} = require('./win-volume');
 const {resolveStaticFile} = require('./resolve-static');
+const {
+  MEDIA_PREFIX,
+  MEDIA_ID_REGEX,
+  loadSavedFolders,
+  saveFolders,
+  scanFolders,
+  handleMediaRequest,
+} = require('./desktop-folders');
 
 const ROOT = path.join(__dirname, '..', 'out');
 const APP_SCHEME = 'app';
@@ -35,6 +43,8 @@ const MIME = {
   '.ogg': 'audio/ogg',
   '.flac': 'audio/flac',
   '.m4a': 'audio/mp4',
+  '.aac': 'audio/mp4',
+  '.opus': 'audio/ogg',
   '.lrc': 'text/plain; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
 };
@@ -69,6 +79,7 @@ try {
 }
 
 const WINDOW_STATE_FILE = () => path.join(app.getPath('userData'), 'window-state.json');
+const FOLDERS_STATE_FILE = () => path.join(app.getPath('userData'), 'folders.json');
 
 function loadWindowState() {
   try {
@@ -109,6 +120,7 @@ function saveWindowState(win) {
 
 let mainWindow = null;
 let volumeBridge = null;
+const mediaMap = new Map();
 
 function createWindow() {
   const saved = loadWindowState();
@@ -187,10 +199,56 @@ if (!gotSingleInstanceLock) {
     ipcMain.handle('sonora:get-system-volume', () => volumeBridge.getVolume());
     ipcMain.handle('sonora:set-system-volume', (_event, vol) => volumeBridge.setVolume(vol));
 
+    ipcMain.handle('sonora:pick-folder', async () => {
+      const dialogResult = mainWindow
+        ? await dialog.showOpenDialog(mainWindow, {properties: ['openDirectory']})
+        : await dialog.showOpenDialog({properties: ['openDirectory']});
+      if (dialogResult.canceled || !dialogResult.filePaths || dialogResult.filePaths.length === 0) {
+        return {cancelled: true, tracks: [], lyrics: [], folderNames: []};
+      }
+      const picked = path.resolve(dialogResult.filePaths[0]);
+      const existing = loadSavedFolders(FOLDERS_STATE_FILE());
+      try {
+        saveFolders(FOLDERS_STATE_FILE(), [...existing, picked]);
+      } catch {
+        // Non-fatal: still scan the picked folder for this session.
+      }
+      return scanFolders([picked], mediaMap);
+    });
+
+    ipcMain.handle('sonora:restore-folders', () => {
+      const saved = loadSavedFolders(FOLDERS_STATE_FILE());
+      if (saved.length === 0) {
+        return {cancelled: false, tracks: [], lyrics: [], folderNames: []};
+      }
+      return scanFolders(saved, mediaMap);
+    });
+
+    ipcMain.handle('sonora:clear-folders', () => {
+      mediaMap.clear();
+      try {
+        saveFolders(FOLDERS_STATE_FILE(), []);
+      } catch {
+        // Ignore write failures.
+      }
+      return {ok: true};
+    });
+
     protocol.handle(APP_SCHEME, async (request) => {
       const parsed = new URL(request.url);
       if (parsed.hostname !== APP_HOST) {
         return new Response('Forbidden', {status: 403});
+      }
+      if (parsed.pathname.startsWith(MEDIA_PREFIX)) {
+        const id = parsed.pathname.slice(MEDIA_PREFIX.length);
+        if (!MEDIA_ID_REGEX.test(id)) {
+          return new Response('Forbidden', {status: 403});
+        }
+        const filePath = mediaMap.get(id);
+        if (!filePath) {
+          return new Response('Not found', {status: 404});
+        }
+        return handleMediaRequest(filePath, request, MIME);
       }
       const resolved = resolveStaticFile(ROOT, parsed.pathname);
       if (!resolved) {

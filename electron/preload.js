@@ -14,4 +14,7 @@ contextBridge.exposeInMainWorld('sonoraDesktop', {
       ipcRenderer.removeListener('sonora:volume-changed', listener);
     };
   },
+  pickFolder: () => ipcRenderer.invoke('sonora:pick-folder'),
+  restoreFolders: () => ipcRenderer.invoke('sonora:restore-folders'),
+  clearFolders: () => ipcRenderer.invoke('sonora:clear-folders'),
 });

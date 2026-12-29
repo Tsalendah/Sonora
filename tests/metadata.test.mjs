@@ -34,6 +34,13 @@ const { parseGraphicEq } = loadTs('lib/eq-import.ts');
 const { cleanTrackText } = loadTs('lib/lyrics.ts');
 const { parseId3v2, parseFlac, parseLrc, buildM3U8Content } = loadTs('lib/metadata.ts');
 const { resolveStaticFile } = require(path.join(rootDir, 'electron', 'resolve-static.js'));
+const {
+  MEDIA_PREFIX,
+  loadSavedFolders,
+  saveFolders,
+  scanFolders,
+  parseByteRange,
+} = require(path.join(rootDir, 'electron', 'desktop-folders.js'));
 
 function encodeSynchsafe(n) {
   return [(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f];
@@ -212,6 +219,45 @@ test('resolveStaticFile blocks path traversal and flags immutable assets', () =>
     assert.deepEqual(resolveStaticFile(dir, '/library'), { filePath: indexPath, isImmutable: false });
     assert.equal(resolveStaticFile(dir, '/../../etc/passwd'), null);
     assert.equal(resolveStaticFile(dir, '/%E0%A4%A'), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('desktop-folders persists unique dirs, scans recursively, and parses byte ranges', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sonora-folders-'));
+  try {
+    const stateFile = path.join(dir, 'folders.json');
+    const musicDir = path.join(dir, 'Music');
+    const subDir = path.join(musicDir, 'Album');
+    fs.mkdirSync(subDir, { recursive: true });
+    fs.writeFileSync(path.join(subDir, 'track.flac'), Buffer.alloc(10));
+    fs.writeFileSync(path.join(subDir, 'track.lrc'), '[00:01.00]Hello');
+    fs.writeFileSync(path.join(subDir, 'notes.txt'), 'ignore me');
+
+    saveFolders(stateFile, [musicDir, musicDir, path.join(dir, 'Missing')]);
+    const loaded = loadSavedFolders(stateFile);
+    assert.equal(loaded.length, 2);
+
+    const mediaMap = new Map();
+    const res = scanFolders(loaded, mediaMap);
+    assert.equal(res.cancelled, false);
+    assert.deepEqual(res.folderNames, ['Music']);
+    assert.equal(res.tracks.length, 1);
+    assert.equal(res.tracks[0].fileName, 'track.flac');
+    assert.equal(res.tracks[0].size, 10);
+    assert.ok(res.tracks[0].url.startsWith(MEDIA_PREFIX));
+    assert.equal(mediaMap.size, 1);
+    assert.equal(res.lyrics.length, 1);
+    assert.equal(res.lyrics[0].name, 'track.lrc');
+
+    assert.deepEqual(parseByteRange('bytes=0-4', 10), { start: 0, end: 4 });
+    assert.deepEqual(parseByteRange('bytes=6-', 10), { start: 6, end: 9 });
+    assert.deepEqual(parseByteRange('bytes=-3', 10), { start: 7, end: 9 });
+    assert.equal(parseByteRange('bytes=10-', 10), 'unsatisfiable');
+    assert.equal(parseByteRange('bytes=5-2', 10), 'unsatisfiable');
+    assert.equal(parseByteRange('bytes=0-1', 0), 'unsatisfiable');
+    assert.equal(parseByteRange(null, 10), null);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

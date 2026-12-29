@@ -566,27 +566,29 @@ export function RightPanel({
                     (currentTrack ? currentTrack.artist : t.loadOrSearchHint)}
                 </p>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={!currentTrack || fetchingLyrics}
-                  onClick={onFetchOnlineLyrics}
-                  aria-label="Search lyrics online"
-                  className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] px-2.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-                >
-                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{fetchingLyrics ? t.searching : t.online}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!currentTrack}
-                  onClick={onLoadLrcClick}
-                  className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] px-2.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-                >
-                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>.LRC</span>
-                </button>
-              </div>
+              {(Boolean(currentTrack?.lyrics?.length) || Boolean(currentTrack?.plainLyrics)) && (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!currentTrack || fetchingLyrics}
+                    onClick={onFetchOnlineLyrics}
+                    aria-label="Search lyrics online"
+                    className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] px-2.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{fetchingLyrics ? t.searching : t.online}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!currentTrack}
+                    onClick={onLoadLrcClick}
+                    className="flex items-center gap-1.5 min-h-[44px] sm:min-h-[32px] px-2.5 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-40 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>.LRC</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {currentTrack?.lyrics && currentTrack.lyrics.length > 0 ? (
@@ -1292,9 +1294,11 @@ export function RightPanel({
               <div className="flex items-center justify-between px-2 gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <p className="text-xs font-medium text-[#9e978c]">{t.upNext}</p>
-                  <span className="font-mono text-[11px] tabular-nums text-[#9e978c]">
-                    {upNext.length}
-                  </span>
+                  {upNext.length > 0 && (
+                    <span className="font-mono text-[11px] tabular-nums text-[#9e978c]">
+                      {upNext.length}
+                    </span>
+                  )}
                 </div>
                 {upNext.length > 0 && (
                   <button

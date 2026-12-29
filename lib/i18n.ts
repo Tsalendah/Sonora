@@ -183,9 +183,6 @@ export interface Copy {
   skipShortHint: string;
   settings: string;
   backupRestoreLabel: string;
-  playAll: string;
-  shuffleAll: string;
-  jumpToCurrent: string;
   importEq: string;
   applyEq: string;
   eqImportPlaceholder: string;
@@ -206,7 +203,7 @@ const EN: Copy = {
   playlists: 'Playlists',
   yourPlaylists: 'Your Playlists',
   playlistNamePlaceholder: 'Playlist name...',
-  noPlaylistsHint: 'No playlists yet. Use + to group tracks and export .m3u8 files.',
+  noPlaylistsHint: 'No playlists yet',
   languageLabel: 'Language',
   checkForUpdate: 'Cek Pembaruan',
   checkingUpdate: 'Checking...',
@@ -229,7 +226,7 @@ const EN: Copy = {
 
   menu: 'Menu',
   exportM3u8: 'Export .m3u8',
-  searchPlaceholder: 'Search title, artist, album, or format...',
+  searchPlaceholder: 'Search tracks...',
   all: 'All',
   tracksCount: (n) => `${n} ${n === 1 ? 'track' : 'tracks'}`,
   playlistsCount: (n) => `${n} ${n === 1 ? 'playlist' : 'playlists'}`,
@@ -380,9 +377,6 @@ const EN: Copy = {
   skipShortHint: 'Skip short clips like notifications or voice notes during import.',
   settings: 'Settings',
   backupRestoreLabel: 'Library Data',
-  playAll: 'Play All',
-  shuffleAll: 'Shuffle',
-  jumpToCurrent: 'Now Playing',
   importEq: 'Import EQ',
   applyEq: 'Apply',
   eqImportPlaceholder: 'Paste GraphicEQ: 20 -2.0; 64 1.5; ...',
@@ -403,7 +397,7 @@ const ID: Copy = {
   playlists: 'Playlist',
   yourPlaylists: 'Playlist Kamu',
   playlistNamePlaceholder: 'Nama playlist...',
-  noPlaylistsHint: 'Belum ada playlist. Tekan + untuk membuat playlist dan ekspor .m3u8.',
+  noPlaylistsHint: 'Belum ada playlist',
   languageLabel: 'Bahasa',
   checkForUpdate: 'Cek Pembaruan',
   checkingUpdate: 'Memeriksa...',
@@ -426,7 +420,7 @@ const ID: Copy = {
 
   menu: 'Menu',
   exportM3u8: 'Ekspor .m3u8',
-  searchPlaceholder: 'Cari judul, artis, album, atau format...',
+  searchPlaceholder: 'Cari lagu...',
   all: 'Semua',
   tracksCount: (n) => `${n} lagu`,
   playlistsCount: (n) => `${n} playlist`,
@@ -577,9 +571,6 @@ const ID: Copy = {
   skipShortHint: 'Lewati audio pendek seperti notifikasi atau voice note saat impor.',
   settings: 'Pengaturan',
   backupRestoreLabel: 'Data Library',
-  playAll: 'Putar Semua',
-  shuffleAll: 'Acak',
-  jumpToCurrent: 'Ke Lagu Aktif',
   importEq: 'Impor EQ',
   applyEq: 'Terapkan',
   eqImportPlaceholder: 'Tempel GraphicEQ: 20 -2.0; 64 1.5; ...',

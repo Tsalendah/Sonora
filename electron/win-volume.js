@@ -188,22 +188,23 @@ function createWindowsVolumeBridge(onExternalChange) {
     if (!proc) start();
     if (!proc || !proc.stdin || !proc.stdin.writable) return Promise.resolve(null);
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        const idx = queue.findIndex((q) => q.resolve === resolve);
-        if (idx >= 0) queue.splice(idx, 1);
-        resolve(null);
-      }, 2500);
-      queue.push({
+      const waiter = {
         resolve: (v) => {
           clearTimeout(timer);
           resolve(v);
         },
-      });
+      };
+      const timer = setTimeout(() => {
+        const idx = queue.indexOf(waiter);
+        if (idx >= 0) queue.splice(idx, 1);
+        resolve(null);
+      }, 2500);
+      queue.push(waiter);
       try {
         proc.stdin.write(`${cmd}\n`);
       } catch {
         clearTimeout(timer);
-        const idx = queue.findIndex((q) => q.resolve === resolve);
+        const idx = queue.indexOf(waiter);
         if (idx >= 0) queue.splice(idx, 1);
         resolve(null);
       }

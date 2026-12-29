@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import vm from 'node:vm';
@@ -28,7 +29,11 @@ function loadTs(relPath) {
   return mod.exports;
 }
 
+const { formatTime } = loadTs('lib/constants.ts');
+const { parseGraphicEq } = loadTs('lib/eq-import.ts');
+const { cleanTrackText } = loadTs('lib/lyrics.ts');
 const { parseId3v2, parseFlac, parseLrc, buildM3U8Content } = loadTs('lib/metadata.ts');
+const { resolveStaticFile } = require(path.join(rootDir, 'electron', 'resolve-static.js'));
 
 function encodeSynchsafe(n) {
   return [(n >> 21) & 0x7f, (n >> 14) & 0x7f, (n >> 7) & 0x7f, n & 0x7f];
@@ -151,4 +156,63 @@ test('buildM3U8Content strips CR and LF from metadata fields', () => {
     '#EXTINF:124,Art ist - Song #EXTINF:0,Fake',
     'a b.mp3',
   ]);
+});
+
+test('formatTime formats seconds, minutes, hours, and invalid inputs', () => {
+  assert.equal(formatTime(NaN), '0:00');
+  assert.equal(formatTime(Infinity), '0:00');
+  assert.equal(formatTime(-5), '0:00');
+  assert.equal(formatTime(0), '0:00');
+  assert.equal(formatTime(59.9), '0:59');
+  assert.equal(formatTime(60), '1:00');
+  assert.equal(formatTime(3599), '59:59');
+  assert.equal(formatTime(3600), '1:00:00');
+  assert.equal(formatTime(3723), '1:02:03');
+  assert.equal(formatTime(42127), '11:42:07');
+});
+
+test('parseGraphicEq handles explicit preamp, auto preamp, clamping, and invalid input', () => {
+  assert.equal(parseGraphicEq(''), null);
+  assert.equal(parseGraphicEq('20 1.0'), null);
+
+  const parsed = parseGraphicEq('Preamp: -3.5 dB\nGraphicEQ: 20 15.0; 1000 0.0; 20000 -18.0');
+  assert.ok(parsed);
+  assert.equal(parsed.preamp, -3.5);
+  assert.equal(parsed.bands.length, 10);
+  assert.equal(parsed.bands[0], 12);
+  assert.equal(parsed.bands[5], 0);
+  assert.equal(parsed.bands[9], -12);
+
+  const auto = parseGraphicEq('GraphicEQ: 20 4.0; 20000 4.0');
+  assert.ok(auto);
+  assert.equal(auto.preamp, -4);
+});
+
+test('cleanTrackText strips video/lyrics tags and extra spaces', () => {
+  assert.equal(cleanTrackText('Song Name (Official Music Video) [Lyrics]'), 'Song Name');
+  assert.equal(cleanTrackText('Track (feat. Guest Artist)  (Remastered 2024)'), 'Track');
+  assert.equal(cleanTrackText(''), '');
+});
+
+test('resolveStaticFile blocks path traversal and flags immutable assets', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sonora-static-'));
+  try {
+    const indexPath = path.join(dir, 'index.html');
+    const chunkDir = path.join(dir, '_next', 'static');
+    const chunkPath = path.join(chunkDir, 'app.js');
+    fs.mkdirSync(chunkDir, { recursive: true });
+    fs.writeFileSync(indexPath, '<html></html>');
+    fs.writeFileSync(chunkPath, 'console.log(1);');
+
+    assert.deepEqual(resolveStaticFile(dir, '/'), { filePath: indexPath, isImmutable: false });
+    assert.deepEqual(resolveStaticFile(dir, '/_next/static/app.js'), {
+      filePath: chunkPath,
+      isImmutable: true,
+    });
+    assert.deepEqual(resolveStaticFile(dir, '/library'), { filePath: indexPath, isImmutable: false });
+    assert.equal(resolveStaticFile(dir, '/../../etc/passwd'), null);
+    assert.equal(resolveStaticFile(dir, '/%E0%A4%A'), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

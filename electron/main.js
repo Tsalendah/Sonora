@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const {pathToFileURL} = require('url');
 const {createWindowsVolumeBridge} = require('./win-volume');
+const {resolveStaticFile} = require('./resolve-static');
 
 const ROOT = path.join(__dirname, '..', 'out');
 const APP_SCHEME = 'app';
@@ -106,29 +107,6 @@ function saveWindowState(win) {
   }
 }
 
-function resolveStaticFile(urlPath) {
-  let cleanPath;
-  try {
-    cleanPath = decodeURIComponent(urlPath || '/');
-  } catch {
-    return null;
-  }
-  if (cleanPath === '/' || cleanPath === '') cleanPath = '/index.html';
-  const candidate = path.resolve(ROOT, cleanPath.replace(/^[/\\]+/, ''));
-  const rel = path.relative(ROOT, candidate);
-  if (rel.startsWith('..') || path.isAbsolute(rel)) {
-    return null;
-  }
-  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-    return {filePath: candidate, isImmutable: cleanPath.startsWith('/_next/static/')};
-  }
-  const fallback = path.join(ROOT, 'index.html');
-  if (fs.existsSync(fallback)) {
-    return {filePath: fallback, isImmutable: false};
-  }
-  return null;
-}
-
 let mainWindow = null;
 let volumeBridge = null;
 
@@ -214,7 +192,7 @@ if (!gotSingleInstanceLock) {
       if (parsed.hostname !== APP_HOST) {
         return new Response('Forbidden', {status: 403});
       }
-      const resolved = resolveStaticFile(parsed.pathname);
+      const resolved = resolveStaticFile(ROOT, parsed.pathname);
       if (!resolved) {
         return new Response('Not found', {status: 404});
       }

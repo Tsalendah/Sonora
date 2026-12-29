@@ -83,7 +83,7 @@ export function NowPlayingSheet({
   language,
 }: NowPlayingSheetProps) {
   const t = getCopy(language);
-  const { displayedTime: hookDisplayedTime, startScrub, updateScrub, commitScrub } = useScrubSeek(
+  const { rawTime, displayedTime, startScrub, updateScrub, commitScrub } = useScrubSeek(
     audioRef,
     currentTrack?.id ?? null,
     open && Boolean(currentTrack),
@@ -93,21 +93,20 @@ export function NowPlayingSheet({
   const [dragOffsetX, setDragOffsetX] = useState(0);
   const swipeStartRef = useRef<{ x: number; y: number; id: number } | null>(null);
   const activeLyricRef = useRef<HTMLButtonElement | null>(null);
-  const isScrubbingRef = useRef(false);
 
   const activeLyricIndex = useMemo(() => {
     const lyrics = currentTrack?.lyrics;
     if (!lyrics || lyrics.length === 0) return -1;
     let idx = -1;
     for (let i = 0; i < lyrics.length; i++) {
-      if (hookDisplayedTime + lyricOffset + 0.08 >= lyrics[i].time) {
+      if (rawTime + lyricOffset + 0.08 >= lyrics[i].time) {
         idx = i;
       } else {
         break;
       }
     }
     return idx;
-  }, [currentTrack?.lyrics, hookDisplayedTime, lyricOffset]);
+  }, [currentTrack?.lyrics, rawTime, lyricOffset]);
 
   useEffect(() => {
     if (!open || !showLyrics) return;
@@ -116,12 +115,10 @@ export function NowPlayingSheet({
 
   if (!open || !currentTrack) return null;
 
-  const displayedTime = hookDisplayedTime;
   const effectiveDuration = duration > 0 ? duration : currentTrack.duration ?? 0;
   const progressPct =
     effectiveDuration > 0 ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100)) : 0;
 
-  void commitScrub;
   const effectiveVolume = muted ? 0 : volume;
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
   const VolumeIcon = effectiveVolume === 0 ? VolumeX : effectiveVolume < 0.5 ? Volume1 : Volume2;

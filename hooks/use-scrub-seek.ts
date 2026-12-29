@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useAudioTime } from './use-audio-time';
 
 interface ScrubState {
@@ -8,14 +8,16 @@ interface ScrubState {
   time: number;
 }
 
+const SEEK_FALLBACK_MS = 800;
+
 /**
- * Shared seek-scrub logic for the seek sliders in PlayerBar and NowPlayingSheet.
+ * Shared seek-scrub logic for PlayerBar and NowPlayingSheet.
  *
  * During a drag we only record the target time; the actual seek fires once on
  * pointer release (guarded against double-fire from pointerup +
  * lostpointercapture/blur). The scrub position stays displayed until the audio
- * element confirms the seek via the `seeked` event, so the thumb never snaps
- * back to the stale position mid-seek.
+ * element confirms the seek via `seeked` (or a short fallback timeout if
+ * `seeked` never fires), so the thumb never snaps back to the stale position.
  */
 export function useScrubSeek(
   audioRef: RefObject<HTMLAudioElement | null>,
@@ -27,22 +29,37 @@ export function useScrubSeek(
   const [scrubState, setScrubState] = useState<ScrubState | null>(null);
   const isScrubbingRef = useRef(false);
   const scrubValueRef = useRef<number | null>(null);
-  const pendingSeekRef = useRef<{ trackId: string; time: number } | null>(null);
+  const pendingTrackIdRef = useRef<string | null>(null);
+  const fallbackTimerRef = useRef<number | null>(null);
 
-  // Drop any pending confirmation when the track changes; the stale scrub
-  // display is ignored via the trackId check in displayedTime.
+  const clearFallbackTimer = () => {
+    if (fallbackTimerRef.current !== null) {
+      window.clearTimeout(fallbackTimerRef.current);
+      fallbackTimerRef.current = null;
+    }
+  };
+
+  // Clear pending confirmation on track change or unmount.
+  // Stale scrub display is ignored via the trackId check in displayedTime.
   useEffect(() => {
-    pendingSeekRef.current = null;
+    pendingTrackIdRef.current = null;
+    isScrubbingRef.current = false;
+    scrubValueRef.current = null;
+    return clearFallbackTimer;
   }, [currentTrackId]);
 
-  // Hold the scrub position until the audio element confirms the seek.
+  // Release the held scrub position once the audio element confirms the seek.
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
     const onSeeked = () => {
-      const pending = pendingSeekRef.current;
-      if (!pending) return;
-      pendingSeekRef.current = null;
+      const pendingTrackId = pendingTrackIdRef.current;
+      if (!pendingTrackId) return;
+      pendingTrackIdRef.current = null;
+      clearFallbackTimer();
+      if (pendingTrackId === currentTrackId) {
+        setScrubState(null);
+      }
     };
     el.addEventListener('seeked', onSeeked);
     return () => el.removeEventListener('seeked', onSeeked);
@@ -54,6 +71,8 @@ export function useScrubSeek(
       : rawTime;
 
   const startScrub = () => {
+    clearFallbackTimer();
+    pendingTrackIdRef.current = null;
     isScrubbingRef.current = true;
     scrubValueRef.current = null;
   };
@@ -73,12 +92,33 @@ export function useScrubSeek(
     isScrubbingRef.current = false;
     const target = scrubValueRef.current;
     scrubValueRef.current = null;
-    if (target !== null && currentTrackId) {
-      pendingSeekRef.current = { trackId: currentTrackId, time: target };
-      onSeek(target);
-    } else {
+    if (target === null || !currentTrackId) {
       setScrubState(null);
+      return;
     }
+
+    const el = audioRef.current;
+    const maxDur = el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null;
+    const clampedTarget = maxDur !== null ? Math.min(maxDur, Math.max(0, target)) : null;
+
+    if (el && clampedTarget !== null && Math.abs(el.currentTime - clampedTarget) < 0.05) {
+      pendingTrackIdRef.current = null;
+      clearFallbackTimer();
+      onSeek(target);
+      setScrubState(null);
+      return;
+    }
+
+    pendingTrackIdRef.current = currentTrackId;
+    clearFallbackTimer();
+    fallbackTimerRef.current = window.setTimeout(() => {
+      fallbackTimerRef.current = null;
+      if (pendingTrackIdRef.current === currentTrackId) {
+        pendingTrackIdRef.current = null;
+        setScrubState(null);
+      }
+    }, SEEK_FALLBACK_MS);
+    onSeek(target);
   };
 
   return { rawTime, displayedTime, startScrub, updateScrub, commitScrub };

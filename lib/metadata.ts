@@ -330,12 +330,9 @@ export function parseFlac(buffer: ArrayBuffer): ParsedTags {
         (bytes[offset + 10] << 12) |
         (bytes[offset + 11] << 4) |
         (bytes[offset + 12] >> 4);
-      const totalSamples =
-        (bytes[offset + 13] & 0x0f) * 0x100000000 + view.getUint32(offset + 14, false);
       if (sampleRate > 0) {
         tags.sampleRate = sampleRate;
       }
-      void totalSamples;
     } else if (blockType === 4) {
       // VORBIS_COMMENT (little-endian lengths)
       const decoder = new TextDecoder('utf-8');

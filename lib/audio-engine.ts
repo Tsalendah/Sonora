@@ -227,7 +227,6 @@ export class SonoraAudioEngine {
 
     const sums = new Array<number>(EQ_FREQUENCIES.length).fill(0);
     const counts = new Array<number>(EQ_FREQUENCIES.length).fill(0);
-    let lo = 0;
     const frameInterval = 1000 / 30;
     let last = -Infinity;
 
@@ -236,6 +235,7 @@ export class SonoraAudioEngine {
         if (now - last >= frameInterval) {
           last = now;
           analyser.getFloatFrequencyData(fft);
+          let lo = 0;
           for (let b = 0; b < bins.length; b++) {
             const from = lo;
             const to = bins[b];

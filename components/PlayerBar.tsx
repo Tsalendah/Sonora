@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type RefObject } from 'react';
+import { type RefObject } from 'react';
 import {
   Play,
   Pause,
@@ -92,9 +92,10 @@ export function PlayerBar({
     Boolean(currentTrack),
     onSeek,
   );
+  const safeDisplayedTime = currentTrack ? displayedTime : 0;
   const effectiveDuration = duration > 0 ? duration : currentTrack?.duration ?? 0;
   const progressPct =
-    effectiveDuration > 0 ? Math.min(100, Math.max(0, (displayedTime / effectiveDuration) * 100)) : 0;
+    effectiveDuration > 0 ? Math.min(100, Math.max(0, (safeDisplayedTime / effectiveDuration) * 100)) : 0;
 
   const effectiveVolume = muted ? 0 : volume;
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
@@ -114,7 +115,7 @@ export function PlayerBar({
           min={0}
           max={effectiveDuration || 1}
           step={0.1}
-          value={Math.min(displayedTime, effectiveDuration || 1)}
+          value={Math.min(safeDisplayedTime, effectiveDuration || 1)}
           onPointerDown={(e) => {
             startScrub();
             try {
@@ -267,8 +268,8 @@ export function PlayerBar({
           </div>
 
           <div className="hidden sm:flex items-center gap-2.5 w-full max-w-[520px]">
-            <span className="font-mono text-[11px] tabular-nums text-[#b8b1a6] w-9 text-right shrink-0">
-              {formatTime(displayedTime)}
+            <span className="font-mono text-[11px] tabular-nums text-[#b8b1a6] min-w-9 whitespace-nowrap text-right shrink-0">
+              {formatTime(safeDisplayedTime)}
             </span>
             <div className="relative flex-1 flex items-center h-4">
               <div className="absolute inset-x-0 h-1 rounded-full bg-[#262521]" />
@@ -281,7 +282,7 @@ export function PlayerBar({
                 min={0}
                 max={effectiveDuration || 1}
                 step={0.1}
-                value={Math.min(displayedTime, effectiveDuration || 1)}
+                value={Math.min(safeDisplayedTime, effectiveDuration || 1)}
                 onPointerDown={(e) => {
                   startScrub();
                   try {
@@ -302,7 +303,7 @@ export function PlayerBar({
                 className="sonora-range relative z-10 w-full touch-none"
               />
             </div>
-            <span className="font-mono text-[11px] tabular-nums text-[#b8b1a6] w-9 shrink-0">
+            <span className="font-mono text-[11px] tabular-nums text-[#b8b1a6] min-w-9 whitespace-nowrap shrink-0">
               {formatTime(effectiveDuration)}
             </span>
           </div>
@@ -400,7 +401,7 @@ export function PlayerBar({
       {/* Mobile utility strip with 44px touch targets and zero horizontal overflow */}
       <div className="sm:hidden flex items-center justify-between gap-1 px-2 border-t border-[rgba(243,239,230,0.06)]">
         <span className="font-mono text-[10px] tabular-nums text-[#b8b1a6] pl-1 shrink-0">
-          {formatTime(displayedTime)}/{formatTime(effectiveDuration)}
+          {formatTime(safeDisplayedTime)}/{formatTime(effectiveDuration)}
         </span>
         <div className="flex items-center">
           {currentTrack && (

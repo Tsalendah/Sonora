@@ -229,6 +229,7 @@ export function SonoraApp() {
   const activeTrackRowRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollActiveRef = useRef(false);
   const tracksRef = useRef<Track[]>([]);
+  const filteredTracksRef = useRef<Track[]>([]);
   const currentTrackIdRef = useRef<string | null>(null);
 
   // Core library & playback state
@@ -566,12 +567,6 @@ export function SonoraApp() {
       eqWriteTimerRef.current = null;
       void saveSetting(STORAGE_KEYS.eq, eqRef.current);
     }, 300);
-    return () => {
-      if (eqWriteTimerRef.current !== null) {
-        window.clearTimeout(eqWriteTimerRef.current);
-        eqWriteTimerRef.current = null;
-      }
-    };
   }, [eq]);
 
   useEffect(() => {
@@ -732,13 +727,28 @@ export function SonoraApp() {
       tracksWriteTimerRef.current = null;
       void saveTracksToDb(tracksWriteTracksRef.current.map(toStoredTrack));
     }, 500);
-    return () => {
-      if (tracksWriteTimerRef.current !== null) {
-        window.clearTimeout(tracksWriteTimerRef.current);
-        tracksWriteTimerRef.current = null;
-      }
-    };
   }, [tracks]);
+
+  const flushPendingWrites = useCallback(() => {
+    if (eqWriteTimerRef.current !== null) {
+      window.clearTimeout(eqWriteTimerRef.current);
+      eqWriteTimerRef.current = null;
+      void saveSetting(STORAGE_KEYS.eq, eqRef.current);
+    }
+    if (tracksWriteTimerRef.current !== null) {
+      window.clearTimeout(tracksWriteTimerRef.current);
+      tracksWriteTimerRef.current = null;
+      void saveTracksToDb(tracksWriteTracksRef.current.map(toStoredTrack));
+    }
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener('pagehide', flushPendingWrites);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingWrites);
+      flushPendingWrites();
+    };
+  }, [flushPendingWrites]);
 
   useEffect(() => {
     if (!hydratedRef.current) return;
@@ -1076,6 +1086,8 @@ export function SonoraApp() {
 
       if (autoPlay) {
         switchingTrackRef.current = true;
+      } else {
+        switchingTrackRef.current = false;
       }
       const myFade = ++fadeGenRef.current;
       const fadeSec = audioPrefsRef.current.fadeSec;
@@ -1150,6 +1162,7 @@ export function SonoraApp() {
       return;
     }
     const myFade = ++fadeGenRef.current;
+    switchingTrackRef.current = false;
     const fadeSec = audioPrefsRef.current.fadeSec;
     if (el.paused) {
       if (!el.src || el.src !== currentTrack.url) {
@@ -1190,9 +1203,24 @@ export function SonoraApp() {
     [duration, syncNativePlayback]
   );
 
+  const getFallbackQueue = useCallback((): Track[] => {
+    const visible = filteredTracksRef.current.filter((t) => Boolean(t.url));
+    if (
+      visible.length > 0 &&
+      (!currentTrackIdRef.current || visible.some((t) => t.id === currentTrackIdRef.current))
+    ) {
+      return visible;
+    }
+    return tracksRef.current.filter((t) => Boolean(t.url));
+  }, []);
+
   const handleNext = useCallback(async () => {
-    const list = activeQueueTracks;
+    const activeIdx = activeQueueTracks.findIndex((t) => t.id === currentTrackId);
+    const usingFallback =
+      activeQueueTracks.length === 0 || (!shuffle && activeIdx < 0);
+    const list = usingFallback ? getFallbackQueue() : activeQueueTracks;
     if (list.length === 0) return;
+    const seededQueue = usingFallback ? list.map((t) => t.id) : undefined;
 
     if (shuffle && list.length > 1) {
       if (currentTrackId) {
@@ -1217,22 +1245,13 @@ export function SonoraApp() {
         unplayed = list.filter((t) => t.id !== currentTrackId);
       }
       const next = unplayed[Math.floor(Math.random() * unplayed.length)];
-      await playTrack(next, true);
+      await playTrack(next, true, seededQueue);
       return;
     }
 
-    const idx = list.findIndex((t) => t.id === currentTrackId);
+    const idx = usingFallback ? list.findIndex((t) => t.id === currentTrackId) : activeIdx;
     if (idx < 0) {
-      // Current track is not in the active queue (e.g. queue was re-seeded from
-      // a filtered view). Continue in library order instead of jumping to the
-      // first track of the queue.
-      const lib = tracksRef.current.filter((t) => Boolean(t.url));
-      const libIdx = lib.findIndex((t) => t.id === currentTrackId);
-      const fallbackIdx = libIdx >= 0 ? (libIdx + 1) % lib.length : 0;
-      const next = lib[fallbackIdx];
-      if (next) {
-        await playTrack(next, true);
-      }
+      await playTrack(list[0], true, seededQueue);
       return;
     }
     const nextIdx = (idx + 1) % list.length;
@@ -1245,8 +1264,8 @@ export function SonoraApp() {
       setIsPlaying(false);
       return;
     }
-    await playTrack(list[nextIdx], true);
-  }, [activeQueueTracks, currentTrackId, playTrack, repeat, shuffle]);
+    await playTrack(list[nextIdx], true, seededQueue);
+  }, [activeQueueTracks, currentTrackId, getFallbackQueue, playTrack, repeat, shuffle]);
 
   const handlePrev = useCallback(async () => {
     const el = audioRef.current;
@@ -1254,12 +1273,15 @@ export function SonoraApp() {
       handleSeek(0);
       return;
     }
-    const list = activeQueueTracks;
+    const activeIdx = activeQueueTracks.findIndex((t) => t.id === currentTrackId);
+    const usingFallback = activeQueueTracks.length === 0 || activeIdx < 0;
+    const list = usingFallback ? getFallbackQueue() : activeQueueTracks;
     if (list.length === 0) return;
-    const idx = list.findIndex((t) => t.id === currentTrackId);
+    const seededQueue = usingFallback ? list.map((t) => t.id) : undefined;
+    const idx = usingFallback ? list.findIndex((t) => t.id === currentTrackId) : activeIdx;
     const prevIdx = idx <= 0 ? list.length - 1 : idx - 1;
-    await playTrack(list[prevIdx], true);
-  }, [activeQueueTracks, currentTrackId, handleSeek, playTrack]);
+    await playTrack(list[prevIdx], true, seededQueue);
+  }, [activeQueueTracks, currentTrackId, getFallbackQueue, handleSeek, playTrack]);
 
   const handleTrackEnded = useCallback(() => {
     if (sleepMode === 'end-of-track') {
@@ -2365,9 +2387,13 @@ export function SonoraApp() {
       );
       return;
     }
+    const startTrackId = currentTrackIdRef.current;
     setAutoEqBusy(presetId);
     try {
       const result = await audioEngine.analyzeSpectrum(2200);
+      if (currentTrackIdRef.current !== startTrackId) {
+        return;
+      }
       if (!result) {
         showToast(language === 'id' ? 'Analyser belum siap, putar lagu dulu.' : 'Analyser not ready, play a track first.');
         return;
@@ -2964,6 +2990,11 @@ export function SonoraApp() {
       el.load();
     }
     revokeTrackUrls(tracks);
+    if (tracksWriteTimerRef.current !== null) {
+      window.clearTimeout(tracksWriteTimerRef.current);
+      tracksWriteTimerRef.current = null;
+    }
+    tracksWriteTracksRef.current = [];
     void clearTrackRecords();
     setTracks([]);
     setQueueIds([]);
@@ -3080,6 +3111,10 @@ export function SonoraApp() {
     }
     return list;
   }, [tracks, activeView, favoriteKeys, recentKeys, selectedArtist, selectedAlbum, activePlaylist, formatFilter, searchQuery, sortField, sortDir]);
+
+  useEffect(() => {
+    filteredTracksRef.current = filteredTracks;
+  }, [filteredTracks]);
 
   const artistGroups = useMemo(() => {
     const map = new Map<string, { name: string; count: number; coverUrl?: string }>();

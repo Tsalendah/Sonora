@@ -17,6 +17,7 @@ import {
   FileText,
   SlidersHorizontal,
   Moon,
+  X,
 } from 'lucide-react';
 import { useScrubSeek } from '@/hooks/use-scrub-seek';
 import { formatTime } from '@/lib/constants';
@@ -254,7 +255,25 @@ export function NowPlayingSheet({
         {/* Right column on desktop: optional lyrics + track details + controls */}
         <div className="w-full flex flex-col gap-6 lg:gap-5">
           {showLyrics && (
-            <div className="allow-select w-full h-[260px] sm:h-[300px] lg:h-[260px] rounded-lg bg-[#141412] border border-[rgba(243,239,230,0.08)] overflow-y-auto px-4 py-6">
+            <div className="allow-select w-full h-[260px] sm:h-[300px] lg:h-[260px] rounded-lg bg-[#141412] border border-[rgba(243,239,230,0.08)] flex flex-col overflow-hidden">
+              <div className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-2 border-b border-[rgba(243,239,230,0.06)] bg-[#11110f]">
+                <span className="font-mono text-[11px] text-[#9e978c] truncate">
+                  {currentTrack.lyrics && currentTrack.lyrics.length > 0
+                    ? t.syncedLyricsTag
+                    : currentTrack.plainLyrics
+                      ? t.plainLyricsLabel
+                      : t.lyrics}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowLyrics(false)}
+                  aria-label={t.close}
+                  className="min-h-[36px] min-w-[36px] sm:min-h-[28px] sm:min-w-[28px] -mr-1.5 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                >
+                  <X className="h-4 w-4 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
               {currentTrack.lyrics && currentTrack.lyrics.length > 0 ? (
                 <div className="space-y-1.5">
                   {currentTrack.lyrics.map((line, i) => {
@@ -269,12 +288,19 @@ export function NowPlayingSheet({
                         className={cn(
                           'w-full text-left px-2.5 py-1.5 rounded-md border-l-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
                           active
-                            ? 'text-[#f3efe6] bg-[#1d1c19] font-semibold'
+                            ? 'text-[#f3efe6] font-semibold'
                             : past
                               ? 'border-transparent text-[#9e978c] hover:text-[#f3efe6]'
                               : 'border-transparent text-[#b8b1a6] hover:text-[#f3efe6]'
                         )}
-                        style={active ? { borderLeftColor: accentCss } : undefined}
+                        style={
+                          active
+                            ? {
+                                borderLeftColor: accentCss,
+                                backgroundColor: `rgba(${accent.r}, ${accent.g}, ${accent.b}, 0.14)`,
+                              }
+                            : undefined
+                        }
                       >
                         <span className="text-sm leading-relaxed">{line.text}</span>
                       </button>
@@ -305,6 +331,7 @@ export function NowPlayingSheet({
                   </button>
                 </div>
               )}
+              </div>
             </div>
           )}
 

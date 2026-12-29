@@ -87,6 +87,8 @@ export const STORAGE_KEYS = {
   lyricsOffsets: 'sonora:lyrics-offsets:v1',
   folderNames: 'sonora:folder-names:v1',
   coverCache: 'sonora:cover-cache:v1',
+  audioPrefs: 'sonora:audio-prefs:v1',
+  minImportDuration: 'sonora:min-import-duration:v1',
 } as const;
 
 export const DEFAULT_ACCENT: DominantColor = { r: 217, g: 138, b: 68 }; // warm copper fallback

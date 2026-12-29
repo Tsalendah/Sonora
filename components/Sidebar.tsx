@@ -5,6 +5,8 @@ import {
   FolderOpen,
   FileAudio,
   Library,
+  User,
+  Disc3,
   Heart,
   Clock,
   ListMusic,
@@ -16,6 +18,7 @@ import {
   RefreshCw,
   ArrowUpCircle,
   Languages,
+  Filter,
 } from 'lucide-react';
 import { getCopy } from '@/lib/i18n';
 import type { AppUpdateInfo } from '@/lib/native-folder';
@@ -26,10 +29,14 @@ interface SidebarProps {
   activeView: NavView;
   onSelectView: (view: NavView) => void;
   totalTracks: number;
+  artistCount: number;
+  albumCount: number;
   favoriteCount: number;
   recentCount: number;
   playlists: Playlist[];
   libraryLabel?: string | null;
+  minImportDuration: number;
+  onMinImportDurationChange: (sec: number) => void;
   onImportFiles: () => void;
   onImportFolder: () => void;
   onRescanFolders?: () => void;
@@ -57,10 +64,14 @@ export function Sidebar({
   activeView,
   onSelectView,
   totalTracks,
+  artistCount,
+  albumCount,
   favoriteCount,
   recentCount,
   playlists,
   libraryLabel,
+  minImportDuration,
+  onMinImportDurationChange,
   onImportFiles,
   onImportFolder,
   onRescanFolders,
@@ -98,6 +109,8 @@ export function Sidebar({
 
   const navItems: Array<{ id: NavView; label: string; count: number; icon: typeof Library }> = [
     { id: 'all', label: libraryLabel || t.allTracks, count: totalTracks, icon: Library },
+    { id: 'artists', label: t.artists, count: artistCount, icon: User },
+    { id: 'albums', label: t.albums, count: albumCount, icon: Disc3 },
     { id: 'favorites', label: t.favorites, count: favoriteCount, icon: Heart },
     { id: 'recent', label: t.recent, count: recentCount, icon: Clock },
     { id: 'playlists', label: t.playlists, count: playlists.length, icon: ListMusic },
@@ -297,6 +310,38 @@ export function Sidebar({
       </div>
 
       <div className="p-3 border-t border-[rgba(243,239,230,0.08)] space-y-2">
+        <div className="flex items-center justify-between gap-2 px-2">
+          <span className="flex items-center gap-2 text-xs text-[#b8b1a6] min-w-0">
+            <Filter className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t.skipShortAudio}</span>
+          </span>
+          <div
+            role="group"
+            aria-label={t.skipShortAudio}
+            className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#0e0e0d] border border-[rgba(243,239,230,0.1)] shrink-0"
+          >
+            {([0, 15, 30] as const).map((sec) => {
+              const active = minImportDuration === sec;
+              return (
+                <button
+                  key={sec}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onMinImportDurationChange(sec)}
+                  className={cn(
+                    'min-h-[32px] lg:min-h-[24px] px-2 rounded-sm font-mono text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                    active
+                      ? 'bg-[#f3efe6] text-[#0e0e0d] font-medium'
+                      : 'text-[#b8b1a6] hover:text-[#f3efe6]'
+                  )}
+                >
+                  {sec === 0 ? t.skipShortOff : `${sec}s+`}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="flex items-center justify-between gap-2 px-2">
           <span className="flex items-center gap-2 text-xs text-[#b8b1a6] min-w-0">
             <Languages className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

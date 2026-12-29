@@ -158,6 +158,30 @@ export interface Copy {
   coverSearchFailed: string;
   coverAppliedToast: string;
   selectCoverHint: string;
+  audioOutput: string;
+  balance: string;
+  center: string;
+  stereo: string;
+  mono: string;
+  fadeTransition: string;
+  fadeOff: string;
+  artists: string;
+  albums: string;
+  artistsCount: (n: number) => string;
+  albumsCount: (n: number) => string;
+  noArtistsYet: string;
+  noAlbumsYet: string;
+  backToArtists: string;
+  backToAlbums: string;
+  clearQueue: string;
+  queueClearedToast: string;
+  moveUp: string;
+  moveDown: string;
+  skipShortAudio: string;
+  skipShortOff: string;
+  playAll: string;
+  shuffleAll: string;
+  jumpToCurrent: string;
 }
 
 const EN: Copy = {
@@ -322,6 +346,30 @@ const EN: Copy = {
   coverSearchFailed: 'Could not search covers online',
   coverAppliedToast: 'Cover art updated',
   selectCoverHint: 'Pick a cover below',
+  audioOutput: 'Audio Output',
+  balance: 'Balance',
+  center: 'Center',
+  stereo: 'Stereo',
+  mono: 'Mono',
+  fadeTransition: 'Smooth Fade',
+  fadeOff: 'Off',
+  artists: 'Artists',
+  albums: 'Albums',
+  artistsCount: (n) => `${n} ${n === 1 ? 'artist' : 'artists'}`,
+  albumsCount: (n) => `${n} ${n === 1 ? 'album' : 'albums'}`,
+  noArtistsYet: 'Import tracks to browse by artist.',
+  noAlbumsYet: 'Import tracks to browse by album.',
+  backToArtists: 'All Artists',
+  backToAlbums: 'All Albums',
+  clearQueue: 'Clear',
+  queueClearedToast: 'Queue cleared',
+  moveUp: 'Move up',
+  moveDown: 'Move down',
+  skipShortAudio: 'Min Length',
+  skipShortOff: 'All',
+  playAll: 'Play All',
+  shuffleAll: 'Shuffle',
+  jumpToCurrent: 'Now Playing',
 };
 
 const ID: Copy = {
@@ -486,6 +534,30 @@ const ID: Copy = {
   coverSearchFailed: 'Gagal mencari cover online',
   coverAppliedToast: 'Cover art diperbarui',
   selectCoverHint: 'Pilih cover di bawah',
+  audioOutput: 'Output Audio',
+  balance: 'Balance',
+  center: 'Tengah',
+  stereo: 'Stereo',
+  mono: 'Mono',
+  fadeTransition: 'Fade Transisi',
+  fadeOff: 'Mati',
+  artists: 'Artis',
+  albums: 'Album',
+  artistsCount: (n) => `${n} artis`,
+  albumsCount: (n) => `${n} album`,
+  noArtistsYet: 'Impor lagu untuk melihat daftar artis.',
+  noAlbumsYet: 'Impor lagu untuk melihat daftar album.',
+  backToArtists: 'Semua Artis',
+  backToAlbums: 'Semua Album',
+  clearQueue: 'Bersihkan',
+  queueClearedToast: 'Antrean dibersihkan',
+  moveUp: 'Naikkan',
+  moveDown: 'Turunkan',
+  skipShortAudio: 'Durasi Min',
+  skipShortOff: 'Semua',
+  playAll: 'Putar Semua',
+  shuffleAll: 'Acak',
+  jumpToCurrent: 'Ke Lagu Aktif',
 };
 
 export function getCopy(language: Language): Copy {

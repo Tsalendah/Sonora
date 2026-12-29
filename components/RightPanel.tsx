@@ -13,12 +13,14 @@ import {
   Trash2,
   WandSparkles,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   Plus,
 } from 'lucide-react';
 import { useAudioTime } from '@/hooks/use-audio-time';
 import { EQ_LABELS, EQ_PRESETS, formatDb, formatTime } from '@/lib/constants';
 import { getCopy } from '@/lib/i18n';
-import type { DominantColor, EqPresetId, EqState, Language, RepeatMode, RightTab, SavedEqProfile, Track } from '@/lib/types';
+import type { AudioPrefs, DominantColor, EqPresetId, EqState, Language, RepeatMode, RightTab, SavedEqProfile, Track } from '@/lib/types';
 import { IEM_TARGETS } from '@/lib/iem-targets';
 import { CoverArt } from './CoverArt';
 import { cn } from '@/lib/utils';
@@ -51,10 +53,14 @@ interface RightPanelProps {
   onEqReset: () => void;
   autoEqBusy: EqPresetId | null;
   onAutoEq: (presetId: 'auto-bass' | 'auto-treble' | 'auto-loudness') => void;
+  audioPrefs: AudioPrefs;
+  onAudioPrefsChange: (patch: Partial<AudioPrefs>) => void;
   queue: Track[];
   repeat?: RepeatMode;
   onPlayTrack: (trackId: string) => void;
   onRemoveFromQueue: (trackId: string) => void;
+  onMoveQueueTrack: (trackId: string, direction: 'up' | 'down') => void;
+  onClearQueue: () => void;
   language: Language;
 }
 
@@ -86,10 +92,14 @@ export function RightPanel({
   onEqReset,
   autoEqBusy,
   onAutoEq,
+  audioPrefs,
+  onAudioPrefsChange,
   queue,
   repeat = 'off',
   onPlayTrack,
   onRemoveFromQueue,
+  onMoveQueueTrack,
+  onClearQueue,
   language,
 }: RightPanelProps) {
   const [eqDialogOpen, setEqDialogOpen] = useState(false);
@@ -1078,6 +1088,109 @@ export function RightPanel({
                 {t.eqAutoSaveHint}
               </p>
             </div>
+
+            <div className="rounded-lg bg-[#0e0e0d] border border-[rgba(243,239,230,0.08)] p-3 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#f3efe6]">{t.audioOutput}</span>
+                <div
+                  role="group"
+                  aria-label="Channel mode"
+                  className="flex items-center gap-0.5 p-0.5 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.1)]"
+                >
+                  {([
+                    { mono: false, label: t.stereo },
+                    { mono: true, label: t.mono },
+                  ] as const).map((opt) => {
+                    const active = audioPrefs.mono === opt.mono;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onAudioPrefsChange({ mono: opt.mono })}
+                        className={cn(
+                          'min-h-[30px] sm:min-h-[24px] px-2.5 rounded-sm text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                          active
+                            ? 'bg-[#f3efe6] text-[#0e0e0d] font-medium'
+                            : 'text-[#b8b1a6] hover:text-[#f3efe6]'
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <button
+                    type="button"
+                    onClick={() => onAudioPrefsChange({ balance: 0 })}
+                    className="text-[#b8b1a6] hover:text-[#f3efe6] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70 rounded-sm"
+                  >
+                    {t.balance}
+                  </button>
+                  <span className="font-mono text-[11px] tabular-nums text-[#f3efe6]">
+                    {Math.abs(audioPrefs.balance) < 0.01
+                      ? t.center
+                      : audioPrefs.balance < 0
+                        ? `L ${Math.round(Math.abs(audioPrefs.balance) * 100)}%`
+                        : `R ${Math.round(audioPrefs.balance * 100)}%`}
+                  </span>
+                </div>
+                <div className="relative flex items-center min-h-[36px] sm:min-h-[28px]">
+                  <div className="absolute inset-x-0 h-1 rounded-full bg-[#262521]" />
+                  <div
+                    className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-px h-3 bg-[rgba(243,239,230,0.18)]"
+                    aria-hidden="true"
+                  />
+                  <div
+                    className="absolute h-1 rounded-full"
+                    style={{
+                      backgroundColor: accentCss,
+                      left: audioPrefs.balance >= 0 ? '50%' : `${((audioPrefs.balance + 1) / 2) * 100}%`,
+                      width: `${(Math.abs(audioPrefs.balance) / 2) * 100}%`,
+                    }}
+                  />
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.05}
+                    value={audioPrefs.balance}
+                    onChange={(e) => onAudioPrefsChange({ balance: parseFloat(e.target.value) })}
+                    aria-label="Stereo balance left right"
+                    className="sonora-range relative z-10 w-full min-h-[36px] sm:min-h-[28px]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-[rgba(243,239,230,0.06)]">
+                <span className="text-[11px] text-[#b8b1a6]">{t.fadeTransition}</span>
+                <div className="flex items-center gap-1">
+                  {([0, 1, 2, 4] as const).map((sec) => {
+                    const active = audioPrefs.fadeSec === sec;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onAudioPrefsChange({ fadeSec: sec })}
+                        className={cn(
+                          'min-h-[30px] sm:min-h-[24px] px-2 rounded-md border font-mono text-[10px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                          active
+                            ? 'bg-[#f3efe6] text-[#0e0e0d] border-[#f3efe6] font-medium'
+                            : 'bg-[#1a1916] border-[rgba(243,239,230,0.08)] text-[#b8b1a6] hover:text-[#f3efe6]'
+                        )}
+                      >
+                        {sec === 0 ? t.fadeOff : `${sec}s`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1105,11 +1218,22 @@ export function RightPanel({
             )}
 
             <div className="space-y-1">
-              <div className="flex items-center justify-between px-2">
-                <p className="text-xs font-medium text-[#9e978c]">{t.upNext}</p>
-                <span className="font-mono text-[11px] tabular-nums text-[#9e978c]">
-                  {upNext.length}
-                </span>
+              <div className="flex items-center justify-between px-2 gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <p className="text-xs font-medium text-[#9e978c]">{t.upNext}</p>
+                  <span className="font-mono text-[11px] tabular-nums text-[#9e978c]">
+                    {upNext.length}
+                  </span>
+                </div>
+                {upNext.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearQueue}
+                    className="min-h-[30px] sm:min-h-[24px] px-2 rounded-md text-[11px] text-[#9e978c] hover:text-rose-300 hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    {t.clearQueue}
+                  </button>
+                )}
               </div>
               {upNext.length === 0 ? (
                 <div className="px-2 py-8 text-center">
@@ -1118,10 +1242,10 @@ export function RightPanel({
                   </p>
                 </div>
               ) : (
-                upNext.map((track) => (
+                upNext.map((track, idx) => (
                   <div
                     key={track.id}
-                    className="group flex items-center gap-1.5 px-2 py-1.5 rounded-md transition-colors hover:bg-[#1a1916]"
+                    className="group flex items-center gap-1 px-2 py-1.5 rounded-md transition-colors hover:bg-[#1a1916]"
                   >
                     <button
                       type="button"
@@ -1137,14 +1261,34 @@ export function RightPanel({
                     <span className="hidden xl:inline font-mono text-[11px] tabular-nums text-[#9e978c] shrink-0 group-hover:hidden group-focus-within:hidden">
                       {formatTime(track.duration)}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveFromQueue(track.id)}
-                      aria-label={`Remove ${track.title} from queue`}
-                      className="flex xl:opacity-0 xl:group-hover:opacity-100 xl:group-focus-within:opacity-100 min-h-[44px] min-w-[44px] xl:min-h-0 xl:min-w-0 xl:p-1.5 items-center justify-center rounded-md text-[#b8b1a6] hover:text-rose-300 hover:bg-[#24231f] transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
+                    <div className="flex items-center shrink-0 xl:hidden xl:group-hover:flex xl:group-focus-within:flex">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => onMoveQueueTrack(track.id, 'up')}
+                        aria-label={`${t.moveUp} ${track.title}`}
+                        className="min-h-[36px] min-w-[30px] xl:min-h-0 xl:min-w-0 xl:p-1 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                      >
+                        <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === upNext.length - 1}
+                        onClick={() => onMoveQueueTrack(track.id, 'down')}
+                        aria-label={`${t.moveDown} ${track.title}`}
+                        className="min-h-[36px] min-w-[30px] xl:min-h-0 xl:min-w-0 xl:p-1 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] disabled:opacity-30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveFromQueue(track.id)}
+                        aria-label={`Remove ${track.title} from queue`}
+                        className="min-h-[36px] min-w-[32px] xl:min-h-0 xl:min-w-0 xl:p-1 flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-rose-300 hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
                 ))
               )}

@@ -3,16 +3,20 @@ import type { EqState } from './types';
 
 /**
  * Singleton Web Audio API graph bound to a single HTMLAudioElement:
- * HTMLAudioElement -> MediaElementAudioSourceNode -> Preamp GainNode -> 10 BiquadFilterNodes -> AnalyserNode -> destination
+ * HTMLAudioElement -> MediaElementAudioSourceNode -> Preamp -> 10 EQ filters -> Mono downmix -> StereoPanner -> Analyser -> Master Gain -> destination
  */
 export class SonoraAudioEngine {
   private ctx: AudioContext | null = null;
   private source: MediaElementAudioSourceNode | null = null;
   private preampNode: GainNode | null = null;
   private filters: BiquadFilterNode[] = [];
+  private monoNode: GainNode | null = null;
+  private balanceNode: StereoPannerNode | null = null;
   private analyser: AnalyserNode | null = null;
+  private masterGain: GainNode | null = null;
   private boundElement: HTMLAudioElement | null = null;
   private lastEq: EqState | null = null;
+  private lastOutput: { balance: number; mono: boolean } = { balance: 0, mono: false };
 
   init(audioEl: HTMLAudioElement): void {
     if (this.boundElement === audioEl && this.ctx) return;
@@ -57,26 +61,44 @@ export class SonoraAudioEngine {
         return filter;
       });
 
-      // Chain: source -> preamp -> f0 -> f1 -> ... -> f9 -> analyser -> destination
+      // Chain: source -> preamp -> f0..f9 -> monoNode -> balanceNode -> analyser -> masterGain -> destination
+      const monoNode = ctx.createGain();
+      monoNode.channelInterpretation = 'speakers';
+      const balanceNode =
+        typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      const masterGain = ctx.createGain();
+      masterGain.gain.value = 1;
+
       source.connect(preampNode);
       let current: AudioNode = preampNode;
       for (const f of filters) {
         current.connect(f);
         current = f;
       }
-      current.connect(analyser);
-      analyser.connect(ctx.destination);
+      current.connect(monoNode);
+      if (balanceNode) {
+        monoNode.connect(balanceNode);
+        balanceNode.connect(analyser);
+      } else {
+        monoNode.connect(analyser);
+      }
+      analyser.connect(masterGain);
+      masterGain.connect(ctx.destination);
 
       this.ctx = ctx;
       this.source = source;
       this.preampNode = preampNode;
       this.filters = filters;
+      this.monoNode = monoNode;
+      this.balanceNode = balanceNode;
       this.analyser = analyser;
+      this.masterGain = masterGain;
       this.boundElement = audioEl;
 
       if (this.lastEq) {
         this.applyEq(this.lastEq);
       }
+      this.applyAudioOutput(this.lastOutput);
     } catch {
       // Ignore if MediaElementSource was already attached to this element in strict mode remount
     }
@@ -119,6 +141,51 @@ export class SonoraAudioEngine {
     this.filters.forEach((f, i) => {
       const gainDb = eq.bands[i] ?? 0;
       f.gain.setTargetAtTime(gainDb, now, ramp);
+    });
+  }
+
+  applyAudioOutput(opts: { balance: number; mono: boolean }): void {
+    const balance = Math.min(1, Math.max(-1, Number.isFinite(opts.balance) ? opts.balance : 0));
+    const mono = Boolean(opts.mono);
+    this.lastOutput = { balance, mono };
+    if (!this.ctx) return;
+
+    if (this.monoNode) {
+      if (mono) {
+        this.monoNode.channelCountMode = 'explicit';
+        this.monoNode.channelCount = 1;
+      } else {
+        this.monoNode.channelCountMode = 'max';
+        this.monoNode.channelCount = 2;
+      }
+    }
+    if (this.balanceNode) {
+      this.balanceNode.pan.setTargetAtTime(balance, this.ctx.currentTime, 0.025);
+    }
+  }
+
+  setMasterGain(gain: number): void {
+    if (!this.ctx || !this.masterGain) return;
+    const clamped = Math.min(1, Math.max(0.0001, gain));
+    const now = this.ctx.currentTime;
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setValueAtTime(clamped, now);
+  }
+
+  fadeTo(targetGain: number, durationSec: number): Promise<void> {
+    if (!this.ctx || !this.masterGain || durationSec <= 0) {
+      this.setMasterGain(targetGain);
+      return Promise.resolve();
+    }
+    const clamped = Math.min(1, Math.max(0.0001, targetGain));
+    const now = this.ctx.currentTime;
+    const param = this.masterGain.gain;
+    const current = Math.max(0.0001, param.value);
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(current, now);
+    param.exponentialRampToValueAtTime(clamped, now + durationSec);
+    return new Promise((resolve) => {
+      window.setTimeout(resolve, Math.round(durationSec * 1000));
     });
   }
 

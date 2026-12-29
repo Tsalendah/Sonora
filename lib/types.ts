@@ -77,7 +77,13 @@ export interface SavedEqProfile {
   createdAt: number;
 }
 
-export type NavView = 'all' | 'favorites' | 'recent' | 'playlists' | `playlist:${string}`;
+export interface AudioPrefs {
+  balance: number; // -1 (left) to +1 (right)
+  mono: boolean;
+  fadeSec: number; // 0, 1, 2, 4
+}
+
+export type NavView = 'all' | 'artists' | 'albums' | 'favorites' | 'recent' | 'playlists' | `playlist:${string}`;
 export type RightTab = 'lyrics' | 'equalizer' | 'queue';
 export type SortField = 'title' | 'artist' | 'album' | 'fileName' | 'duration' | 'format' | 'addedAt';
 export type SortDir = 'asc' | 'desc';

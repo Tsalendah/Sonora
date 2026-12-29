@@ -6,10 +6,14 @@ import {
   Search,
   Play,
   Pause,
+  Shuffle,
+  LocateFixed,
   Heart,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  ArrowLeft,
+  User,
   Upload,
   FolderOpen,
   FileAudio,
@@ -95,6 +99,7 @@ import {
 } from '@/lib/native-folder';
 import type {
   AudioFormat,
+  AudioPrefs,
   DominantColor,
   EqPresetId,
   EqState,
@@ -213,6 +218,9 @@ export function SonoraApp() {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const lrcInputRef = useRef<HTMLInputElement | null>(null);
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const activeTrackRowRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollActiveRef = useRef(false);
   const tracksRef = useRef<Track[]>([]);
   const currentTrackIdRef = useRef<string | null>(null);
 
@@ -240,6 +248,17 @@ export function SonoraApp() {
   const [activeEqProfileId, setActiveEqProfileId] = useState<string | null>(null);
   const [lyricsOffsets, setLyricsOffsets] = useState<Record<string, number>>({});
   const [folderNames, setFolderNames] = useState<string[]>([]);
+  const [audioPrefs, setAudioPrefs] = useState<AudioPrefs>({
+    balance: 0,
+    mono: false,
+    fadeSec: 0,
+  });
+  const [minImportDuration, setMinImportDuration] = useState<number>(0);
+  const [selectedArtist, setSelectedArtist] = useState<string | null>(null);
+  const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
+  const audioPrefsRef = useRef<AudioPrefs>({ balance: 0, mono: false, fadeSec: 0 });
+  const minImportDurationRef = useRef<number>(0);
+  const fadeGenRef = useRef(0);
   const [visualizerMode, setVisualizerMode] = useState<VisualizerMode>('bars');
 
   // UI state
@@ -333,6 +352,19 @@ export function SonoraApp() {
     coverCacheRef.current = coverCache;
   }, [coverCache]);
 
+  useEffect(() => {
+    audioPrefsRef.current = audioPrefs;
+    audioEngine.applyAudioOutput({ balance: audioPrefs.balance, mono: audioPrefs.mono });
+    if (!hydratedRef.current) return;
+    void saveSetting(STORAGE_KEYS.audioPrefs, audioPrefs);
+  }, [audioPrefs]);
+
+  useEffect(() => {
+    minImportDurationRef.current = minImportDuration;
+    if (!hydratedRef.current) return;
+    void saveSetting(STORAGE_KEYS.minImportDuration, minImportDuration);
+  }, [minImportDuration]);
+
   const showToast = useCallback((message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -405,6 +437,27 @@ export function SonoraApp() {
           }
           setCoverCache(cleanCovers);
           coverCacheRef.current = cleanCovers;
+        }
+        const savedAudioPrefs = readSetting<Partial<AudioPrefs>>(STORAGE_KEYS.audioPrefs);
+        if (savedAudioPrefs && typeof savedAudioPrefs === 'object') {
+          const balance =
+            typeof savedAudioPrefs.balance === 'number' && Number.isFinite(savedAudioPrefs.balance)
+              ? clamp(savedAudioPrefs.balance, -1, 1)
+              : 0;
+          const mono = Boolean(savedAudioPrefs.mono);
+          const fadeSec =
+            savedAudioPrefs.fadeSec === 1 || savedAudioPrefs.fadeSec === 2 || savedAudioPrefs.fadeSec === 4
+              ? savedAudioPrefs.fadeSec
+              : 0;
+          const nextPrefs: AudioPrefs = { balance, mono, fadeSec };
+          audioPrefsRef.current = nextPrefs;
+          setAudioPrefs(nextPrefs);
+          audioEngine.applyAudioOutput({ balance, mono });
+        }
+        const savedMinDur = readSetting<number>(STORAGE_KEYS.minImportDuration);
+        if (savedMinDur === 0 || savedMinDur === 15 || savedMinDur === 30) {
+          minImportDurationRef.current = savedMinDur;
+          setMinImportDuration(savedMinDur);
         }
         if (snapshot && snapshot.favorites.length > 0) setFavoriteKeys(snapshot.favorites);
         if (snapshot && snapshot.recent.length > 0) setRecentKeys(snapshot.recent);
@@ -966,6 +1019,16 @@ export function SonoraApp() {
       if (autoPlay) {
         switchingTrackRef.current = true;
       }
+      const myFade = ++fadeGenRef.current;
+      const fadeSec = audioPrefsRef.current.fadeSec;
+      const wasPlaying = !el.paused;
+      if (autoPlay && fadeSec > 0 && wasPlaying) {
+        await audioEngine.fadeTo(0.0001, Math.min(0.65, fadeSec * 0.45));
+        if (fadeGenRef.current !== myFade) {
+          switchingTrackRef.current = false;
+          return;
+        }
+      }
       if (el.src !== track.url) {
         el.src = track.url;
         el.load();
@@ -977,9 +1040,15 @@ export function SonoraApp() {
       if (autoPlay) {
         try {
           await ensureAudioReady();
+          if (fadeSec > 0) audioEngine.setMasterGain(0.0001);
+          else audioEngine.setMasterGain(1);
           await el.play();
           setIsPlaying(true);
+          if (fadeSec > 0 && fadeGenRef.current === myFade) {
+            void audioEngine.fadeTo(1, Math.min(1.5, fadeSec * 0.6));
+          }
         } catch {
+          audioEngine.setMasterGain(1);
           setIsPlaying(false);
         } finally {
           switchingTrackRef.current = false;
@@ -1021,18 +1090,31 @@ export function SonoraApp() {
       showToast(t.reimportToPlay);
       return;
     }
+    const myFade = ++fadeGenRef.current;
+    const fadeSec = audioPrefsRef.current.fadeSec;
     if (el.paused) {
       if (!el.src || el.src !== currentTrack.url) {
         el.src = currentTrack.url;
       }
       try {
+        if (fadeSec > 0) audioEngine.setMasterGain(0.0001);
+        else audioEngine.setMasterGain(1);
         await el.play();
         setIsPlaying(true);
+        if (fadeSec > 0 && fadeGenRef.current === myFade) {
+          void audioEngine.fadeTo(1, Math.min(0.75, fadeSec * 0.45));
+        }
       } catch {
+        audioEngine.setMasterGain(1);
         setIsPlaying(false);
       }
     } else {
+      if (fadeSec > 0) {
+        await audioEngine.fadeTo(0.0001, Math.min(0.45, fadeSec * 0.35));
+        if (fadeGenRef.current !== myFade) return;
+      }
       el.pause();
+      audioEngine.setMasterGain(1);
       setIsPlaying(false);
     }
   }, [activeQueueTracks, currentTrack, ensureAudioReady, playTrack, showToast, t.reimportToPlay]);
@@ -1285,12 +1367,28 @@ export function SonoraApp() {
       } else if (e.key.toLowerCase() === 'm' && !e.metaKey && !e.ctrlKey) {
         e.preventDefault();
         handleToggleMute();
+      } else if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (searchInputRef.current) {
+          e.preventDefault();
+          searchInputRef.current.focus();
+          searchInputRef.current.select();
+        }
+      } else if (e.key.toLowerCase() === 'n' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        void handleNext();
+      } else if (e.key.toLowerCase() === 'p' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        void handlePrev();
+      } else if (e.key.toLowerCase() === 'l' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        setRightTab('lyrics');
+        setRightPanelOpen((o) => (rightTab === 'lyrics' ? !o : true));
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [coverTrack, deleteTarget, deletingTrack, handleSeek, handleToggleMute, handleVolumeChange, infoTrack, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, sleepMenuOpen, sortMenuOpen, togglePlay]);
+  }, [coverTrack, deleteTarget, deletingTrack, handleNext, handlePrev, handleSeek, handleToggleMute, handleVolumeChange, infoTrack, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, rightTab, sleepMenuOpen, sortMenuOpen, togglePlay]);
 
   // Import pipeline (files, folders, drag and drop, .lrc auto-pairing)
 
@@ -1408,7 +1506,16 @@ export function SonoraApp() {
             })
           );
 
-          newTracks.push(...built);
+          const minDur = minImportDurationRef.current;
+          const accepted = built.filter((tr) => {
+            if (minDur > 0 && tr.duration > 0 && tr.duration < minDur) {
+              if (tr.isBlobUrl) URL.revokeObjectURL(tr.url);
+              if (tr.isCoverBlobUrl && tr.coverUrl) URL.revokeObjectURL(tr.coverUrl);
+              return false;
+            }
+            return true;
+          });
+          newTracks.push(...accepted);
           if (importGenRef.current !== myGen) {
             revokeTrackUrls(newTracks);
             return;
@@ -1537,6 +1644,8 @@ export function SonoraApp() {
       const existingKeys = new Set(tracksRef.current.filter((t) => Boolean(t.url)).map((t) => t.key));
       const newTracks: Track[] = [];
       for (const item of result.tracks) {
+        const minDur = minImportDurationRef.current;
+        if (minDur > 0 && item.duration && item.duration > 0 && item.duration < minDur) continue;
         const key = makeTrackKey(item.fileName, item.size);
         if (existingKeys.has(key)) continue;
         existingKeys.add(key);
@@ -2358,6 +2467,8 @@ export function SonoraApp() {
       lyricsOffsets,
       folderNames,
       coverCache,
+      audioPrefs,
+      minImportDuration,
       language,
       sort: { field: sortField, dir: sortDir },
     };
@@ -2508,6 +2619,27 @@ export function SonoraApp() {
         if (validFolders.length > 0) {
           setFolderNames((prev) => Array.from(new Set([...prev, ...validFolders])));
         }
+      }
+
+      if (parsed.audioPrefs && typeof parsed.audioPrefs === 'object') {
+        const ap = parsed.audioPrefs as Partial<AudioPrefs>;
+        const balance =
+          typeof ap.balance === 'number' && Number.isFinite(ap.balance)
+            ? clamp(ap.balance, -1, 1)
+            : audioPrefs.balance;
+        const mono = typeof ap.mono === 'boolean' ? ap.mono : audioPrefs.mono;
+        const fadeSec = ap.fadeSec === 0 || ap.fadeSec === 1 || ap.fadeSec === 2 || ap.fadeSec === 4
+          ? ap.fadeSec
+          : audioPrefs.fadeSec;
+        const nextPrefs: AudioPrefs = { balance, mono, fadeSec };
+        audioPrefsRef.current = nextPrefs;
+        setAudioPrefs(nextPrefs);
+        audioEngine.applyAudioOutput({ balance, mono });
+      }
+
+      if (parsed.minImportDuration === 0 || parsed.minImportDuration === 15 || parsed.minImportDuration === 30) {
+        minImportDurationRef.current = parsed.minImportDuration;
+        setMinImportDuration(parsed.minImportDuration);
       }
 
       if (parsed.language === 'en' || parsed.language === 'id') {
@@ -2731,6 +2863,28 @@ export function SonoraApp() {
     return playlists.find((p) => p.id === id) ?? null;
   }, [activeView, playlists]);
 
+  const handleMoveQueueTrack = (trackId: string, direction: 'up' | 'down') => {
+    setQueueIds((prev) => {
+      const idx = prev.indexOf(trackId);
+      if (idx < 0) return prev;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= prev.length) return prev;
+      if (currentTrackId && (prev[idx] === currentTrackId || prev[swapIdx] === currentTrackId)) {
+        return prev;
+      }
+      const next = [...prev];
+      const tmp = next[idx];
+      next[idx] = next[swapIdx];
+      next[swapIdx] = tmp;
+      return next;
+    });
+  };
+
+  const handleClearQueue = () => {
+    setQueueIds((prev) => (currentTrackId && prev.includes(currentTrackId) ? [currentTrackId] : []));
+    showToast(t.queueClearedToast);
+  };
+
   const filteredTracks = useMemo(() => {
     let list = tracks;
 
@@ -2740,6 +2894,10 @@ export function SonoraApp() {
     } else if (activeView === 'recent') {
       const byKey = new Map(list.map((t) => [t.key, t]));
       list = recentKeys.map((k) => byKey.get(k)).filter((t): t is Track => Boolean(t));
+    } else if (activeView === 'artists' && selectedArtist !== null) {
+      list = list.filter((t) => (t.artist || 'Unknown Artist') === selectedArtist);
+    } else if (activeView === 'albums' && selectedAlbum !== null) {
+      list = list.filter((t) => (t.album || 'Local Library') === selectedAlbum);
     } else if (activePlaylist) {
       const keySet = new Set(activePlaylist.trackKeys);
       list = list.filter((t) => keySet.has(t.key));
@@ -2779,7 +2937,41 @@ export function SonoraApp() {
       return sorted;
     }
     return list;
-  }, [tracks, activeView, favoriteKeys, recentKeys, activePlaylist, formatFilter, searchQuery, sortField, sortDir]);
+  }, [tracks, activeView, favoriteKeys, recentKeys, selectedArtist, selectedAlbum, activePlaylist, formatFilter, searchQuery, sortField, sortDir]);
+
+  const artistGroups = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; coverUrl?: string }>();
+    for (const tr of tracks) {
+      const name = tr.artist || 'Unknown Artist';
+      const existing = map.get(name);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.coverUrl && tr.coverUrl) existing.coverUrl = tr.coverUrl;
+      } else {
+        map.set(name, { name, count: 1, coverUrl: tr.coverUrl });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+    );
+  }, [tracks]);
+
+  const albumGroups = useMemo(() => {
+    const map = new Map<string, { name: string; artist: string; count: number; coverUrl?: string }>();
+    for (const tr of tracks) {
+      const name = tr.album || 'Local Library';
+      const existing = map.get(name);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.coverUrl && tr.coverUrl) existing.coverUrl = tr.coverUrl;
+      } else {
+        map.set(name, { name, artist: tr.artist || 'Unknown Artist', count: 1, coverUrl: tr.coverUrl });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+    );
+  }, [tracks]);
 
   const handleSort = (field: SortField) => {
     if (sortField === field) {
@@ -2810,13 +3002,17 @@ export function SonoraApp() {
 
   const viewTitle = activePlaylist
     ? activePlaylist.name
-    : activeView === 'favorites'
-      ? t.favorites
-      : activeView === 'recent'
-        ? t.recent
-        : activeView === 'playlists'
-          ? t.playlists
-          : (activeFolderLabel ?? t.allTracks);
+    : activeView === 'artists'
+      ? (selectedArtist ?? t.artists)
+      : activeView === 'albums'
+        ? (selectedAlbum ?? t.albums)
+        : activeView === 'favorites'
+          ? t.favorites
+          : activeView === 'recent'
+            ? t.recent
+            : activeView === 'playlists'
+              ? t.playlists
+              : (activeFolderLabel ?? t.allTracks);
 
   const currentLyricOffset = currentTrack ? (lyricsOffsets[currentTrack.key] ?? 0) : 0;
 
@@ -2845,6 +3041,57 @@ export function SonoraApp() {
     [filteredTracks, visibleCount]
   );
   const hasMoreTracks = visibleCount < filteredTracks.length;
+
+  useEffect(() => {
+    if (!pendingScrollActiveRef.current) return;
+    if (activeTrackRowRef.current) {
+      pendingScrollActiveRef.current = false;
+      activeTrackRowRef.current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [visibleTracks, currentTrackId]);
+
+  const handlePlayAll = () => {
+    const playable = filteredTracks.filter((tr) => Boolean(tr.url));
+    if (playable.length === 0) {
+      if (filteredTracks.length > 0) showToast(t.reimportToPlay);
+      return;
+    }
+    setShuffle(false);
+    playedInShuffleRef.current.clear();
+    void playTrack(playable[0], true, playable.map((tr) => tr.id));
+  };
+
+  const handleShuffleAll = () => {
+    const playable = filteredTracks.filter((tr) => Boolean(tr.url));
+    if (playable.length === 0) {
+      if (filteredTracks.length > 0) showToast(t.reimportToPlay);
+      return;
+    }
+    const ids = playable.map((tr) => tr.id);
+    const startIdx = Math.floor(Math.random() * playable.length);
+    setShuffle(true);
+    playedInShuffleRef.current.clear();
+    void playTrack(playable[startIdx], true, ids);
+  };
+
+  const handleJumpToActive = () => {
+    if (!currentTrackId) return;
+    const idx = filteredTracks.findIndex((tr) => tr.id === currentTrackId);
+    if (idx < 0) return;
+    if (idx >= visibleCount) {
+      pendingScrollActiveRef.current = true;
+      setExtraPages({
+        key: listStateKey,
+        count: Math.ceil((idx + 1) / TRACK_PAGE_SIZE) * TRACK_PAGE_SIZE,
+      });
+      return;
+    }
+    activeTrackRowRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  };
+
+  const activeInFiltered = Boolean(
+    currentTrackId && filteredTracks.some((tr) => tr.id === currentTrackId)
+  );
 
   useEffect(() => {
     if (!hasMoreTracks) return;
@@ -2964,12 +3211,20 @@ export function SonoraApp() {
       <div className="flex-1 min-h-0 flex overflow-hidden">
         <Sidebar
           activeView={activeView}
-          onSelectView={setActiveView}
+          onSelectView={(view) => {
+            setActiveView(view);
+            if (view !== 'artists') setSelectedArtist(null);
+            if (view !== 'albums') setSelectedAlbum(null);
+          }}
           totalTracks={tracks.length}
+          artistCount={artistGroups.length}
+          albumCount={albumGroups.length}
           favoriteCount={favoriteLoadedCount}
           recentCount={recentLoadedCount}
           playlists={playlists}
           libraryLabel={activeFolderLabel}
+          minImportDuration={minImportDuration}
+          onMinImportDurationChange={setMinImportDuration}
           onImportFiles={() => fileInputRef.current?.click()}
           onImportFolder={() => void handleImportFolderClick()}
           onRescanFolders={isAndroidApp ? () => void handleRescanFolders() : undefined}
@@ -3024,9 +3279,16 @@ export function SonoraApp() {
                     <span className="font-mono tabular-nums">
                       {activeView === 'playlists'
                         ? t.playlistsCount(playlists.length)
-                        : t.tracksCount(filteredTracks.length)}
+                        : activeView === 'artists' && selectedArtist === null
+                          ? t.artistsCount(artistGroups.length)
+                          : activeView === 'albums' && selectedAlbum === null
+                            ? t.albumsCount(albumGroups.length)
+                            : t.tracksCount(filteredTracks.length)}
                     </span>
-                    {activeView !== 'playlists' && totalDuration > 0 && (
+                    {activeView !== 'playlists' &&
+                      !(activeView === 'artists' && selectedArtist === null) &&
+                      !(activeView === 'albums' && selectedAlbum === null) &&
+                      totalDuration > 0 && (
                       <>
                         <span aria-hidden="true" className="text-[#9e978c]">·</span>
                         <span className="font-mono tabular-nums">{formatTime(totalDuration)}</span>
@@ -3206,7 +3468,10 @@ export function SonoraApp() {
               </div>
             </div>
 
-            {activeView !== 'playlists' && (
+            {activeView !== 'playlists' &&
+              !(activeView === 'artists' && selectedArtist === null) &&
+              !(activeView === 'albums' && selectedAlbum === null) && (
+              <>
               <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
                 <div className="relative flex-1 min-w-0">
                   <label htmlFor="library-search" className="sr-only">
@@ -3217,6 +3482,7 @@ export function SonoraApp() {
                     aria-hidden="true"
                   />
                   <input
+                    ref={searchInputRef}
                     id="library-search"
                     type="text"
                     value={searchQuery}
@@ -3258,6 +3524,37 @@ export function SonoraApp() {
                   })}
                 </div>
               </div>
+              {filteredTracks.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handlePlayAll}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[30px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+                  >
+                    <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                    <span>{t.playAll}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleShuffleAll}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[30px] px-3 rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    <Shuffle className="h-3 w-3" aria-hidden="true" />
+                    <span>{t.shuffleAll}</span>
+                  </button>
+                  {activeInFiltered && (
+                    <button
+                      type="button"
+                      onClick={handleJumpToActive}
+                      className="inline-flex items-center gap-1.5 min-h-[36px] sm:min-h-[30px] px-2.5 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.1)] text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                    >
+                      <LocateFixed className="h-3 w-3" aria-hidden="true" />
+                      <span>{t.jumpToCurrent}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              </>
             )}
           </header>
 
@@ -3308,7 +3605,74 @@ export function SonoraApp() {
           )}
 
           <div className="relative z-10 flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4">
-            {activeView === 'playlists' ? (
+            {((activeView === 'artists' && selectedArtist !== null) ||
+              (activeView === 'albums' && selectedAlbum !== null)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeView === 'artists') setSelectedArtist(null);
+                  else setSelectedAlbum(null);
+                }}
+                className="inline-flex items-center gap-1.5 mb-3 min-h-[36px] px-2.5 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.08)] text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{activeView === 'artists' ? t.backToArtists : t.backToAlbums}</span>
+              </button>
+            )}
+            {activeView === 'artists' && selectedArtist === null ? (
+              artistGroups.length === 0 ? (
+                <div className="py-16 text-center">
+                  <User className="h-8 w-8 text-[#9e978c] mx-auto mb-3" strokeWidth={1.5} aria-hidden="true" />
+                  <p className="text-sm text-[#9e978c]">{t.noArtistsYet}</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+                  {artistGroups.map((group) => (
+                    <button
+                      key={group.name}
+                      type="button"
+                      onClick={() => setSelectedArtist(group.name)}
+                      className="group text-left p-3 rounded-lg bg-[#141412] border border-[rgba(243,239,230,0.06)] hover:border-[rgba(243,239,230,0.18)] hover:bg-[#1a1916] transition-colors space-y-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                    >
+                      <CoverArt src={group.coverUrl} alt={group.name} size="lg" className="w-full h-auto aspect-square" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-[#f3efe6] truncate">{group.name}</p>
+                        <p className="text-[11px] text-[#9e978c] font-mono tabular-nums">
+                          {t.tracksCount(group.count)}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )
+            ) : activeView === 'albums' && selectedAlbum === null ? (
+              albumGroups.length === 0 ? (
+                <div className="py-16 text-center">
+                  <Disc3 className="h-8 w-8 text-[#9e978c] mx-auto mb-3" strokeWidth={1.5} aria-hidden="true" />
+                  <p className="text-sm text-[#9e978c]">{t.noAlbumsYet}</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+                  {albumGroups.map((group) => (
+                    <button
+                      key={group.name}
+                      type="button"
+                      onClick={() => setSelectedAlbum(group.name)}
+                      className="group text-left p-3 rounded-lg bg-[#141412] border border-[rgba(243,239,230,0.06)] hover:border-[rgba(243,239,230,0.18)] hover:bg-[#1a1916] transition-colors space-y-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                    >
+                      <CoverArt src={group.coverUrl} alt={group.name} size="lg" className="w-full h-auto aspect-square" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-[#f3efe6] truncate">{group.name}</p>
+                        <p className="text-[11px] text-[#9e978c] truncate">{group.artist}</p>
+                        <p className="text-[10px] text-[#756f66] font-mono tabular-nums mt-0.5">
+                          {t.tracksCount(group.count)}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )
+            ) : activeView === 'playlists' ? (
               <div className="space-y-6 max-w-4xl">
                 <form
                   onSubmit={(e) => {
@@ -3499,6 +3863,7 @@ export function SonoraApp() {
                     return (
                       <div
                         key={track.id}
+                        ref={isCurrent ? activeTrackRowRef : undefined}
                         onContextMenu={(e) => e.preventDefault()}
                         className={cn(
                           'group relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.25rem_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_4.5rem_4.5rem_5.5rem] items-center gap-2 md:gap-3 px-2 sm:px-3 py-2 rounded-md border-l-2 transition-colors',
@@ -3838,6 +4203,8 @@ export function SonoraApp() {
           onEqReset={handleEqReset}
           autoEqBusy={autoEqBusy}
           onAutoEq={handleAutoEq}
+          audioPrefs={audioPrefs}
+          onAudioPrefsChange={(patch) => setAudioPrefs((prev) => ({ ...prev, ...patch }))}
           queue={activeQueueTracks}
           repeat={repeat}
           onPlayTrack={(id) => {
@@ -3845,6 +4212,8 @@ export function SonoraApp() {
             void playTrackById(id, true);
           }}
           onRemoveFromQueue={(id) => setQueueIds((prev) => prev.filter((qid) => qid !== id))}
+          onMoveQueueTrack={handleMoveQueueTrack}
+          onClearQueue={handleClearQueue}
           language={language}
         />
       </div>
@@ -4206,6 +4575,7 @@ export function SonoraApp() {
         isFavorite={Boolean(currentTrack && favoriteSet.has(currentTrack.key))}
         accent={accent}
         sleepLabel={sleepLabel}
+        lyricOffset={currentLyricOffset}
         onTogglePlay={() => void togglePlay()}
         onPrev={() => void handlePrev()}
         onNext={() => void handleNext()}

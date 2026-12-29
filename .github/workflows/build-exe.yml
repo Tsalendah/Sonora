@@ -48,7 +48,7 @@ jobs:
         env:
           SONORA_VERSION_NAME: ${{ env.APP_VERSION }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm run electron:build
+        run: npm run electron:build -- --publish never
 
       - name: Rename installer with version
         shell: pwsh
@@ -77,5 +77,6 @@ jobs:
           else
             gh release create "$TAG" "dist-electron/$EXE_NAME" \
               --title "Sonora v$APP_VERSION" \
-              --notes "Automated Windows installer build ($EXE_NAME, commit $SHORT_SHA)."
+              --notes "Automated Windows installer build ($EXE_NAME, commit $SHORT_SHA)." \
+              --latest
           fi

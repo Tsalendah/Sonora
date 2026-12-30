@@ -322,45 +322,6 @@ export function Sidebar({
       </div>
 
       <div className="p-3 border-t border-[rgba(243,239,230,0.08)] space-y-1.5">
-        {availableUpdate?.hasUpdate && onDownloadUpdate && (
-          <div className="rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.12)] p-2.5 space-y-2 mb-1">
-            <p className="text-xs font-medium text-[#f3efe6] truncate">
-              {t.updateAvailable(availableUpdate.latestVersion)}
-            </p>
-            {downloadingUpdate && updateProgress !== null && (
-              <div
-                className="h-1.5 w-full overflow-hidden rounded-full bg-[rgba(243,239,230,0.12)]"
-                role="progressbar"
-                aria-valuenow={updateProgress}
-                aria-valuemin={0}
-                aria-valuemax={100}
-              >
-                <div
-                  className="h-full rounded-full bg-[#f3efe6] transition-[width] duration-200"
-                  style={{ width: `${updateProgress}%` }}
-                />
-              </div>
-            )}
-            <button
-              type="button"
-              onClick={onDownloadUpdate}
-              disabled={downloadingUpdate}
-              className="w-full flex items-center justify-center gap-1.5 min-h-[40px] lg:min-h-[32px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
-            >
-              <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>
-                {downloadingUpdate
-                  ? typeof updateProgress === 'number' && updateProgress > 0
-                    ? `${updateProgress}%`
-                    : '...'
-                  : availableUpdate.apkName?.toLowerCase().endsWith('.exe')
-                    ? t.downloadExe
-                    : t.downloadApk}
-              </span>
-            </button>
-          </div>
-        )}
-
         <button
           type="button"
           onClick={() => {
@@ -408,7 +369,7 @@ export function Sidebar({
             aria-modal="true"
             aria-labelledby="sonora-settings-title"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-5 space-y-4"
+            className="w-full max-w-sm max-h-[90dvh] overflow-y-auto rounded-xl bg-[#1a1916] border border-[rgba(243,239,230,0.14)] shadow-2xl p-5 space-y-4"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -574,7 +535,7 @@ export function Sidebar({
               )}
 
               {onCheckForUpdate && (
-                <div className="pt-4">
+                <div className="pt-4 space-y-2">
                   <button
                     type="button"
                     disabled={checkingUpdate}
@@ -593,6 +554,45 @@ export function Sidebar({
                       </span>
                     )}
                   </button>
+
+                  {availableUpdate?.hasUpdate && onDownloadUpdate && (
+                    <div className="space-y-2">
+                      <p className="text-[11px] text-[#9e978c] leading-relaxed">
+                        {t.updateAvailable(availableUpdate.latestVersion)}
+                      </p>
+                      {downloadingUpdate && updateProgress !== null && (
+                        <div
+                          className="h-1.5 w-full overflow-hidden rounded-full bg-[rgba(243,239,230,0.12)]"
+                          role="progressbar"
+                          aria-valuenow={updateProgress}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                        >
+                          <div
+                            className="h-full rounded-full bg-[#f3efe6] transition-[width] duration-200"
+                            style={{ width: `${updateProgress}%` }}
+                          />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onDownloadUpdate}
+                        disabled={downloadingUpdate}
+                        className="w-full flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-md bg-[#f3efe6] text-[#0e0e0d] text-xs font-medium hover:bg-white disabled:opacity-60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>
+                          {downloadingUpdate
+                            ? typeof updateProgress === 'number' && updateProgress > 0
+                              ? `${updateProgress}%`
+                              : '...'
+                            : availableUpdate.apkName?.toLowerCase().endsWith('.exe')
+                              ? t.downloadExe
+                              : t.downloadApk}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

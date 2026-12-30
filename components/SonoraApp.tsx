@@ -55,6 +55,7 @@ import { parseGraphicEq } from '@/lib/eq-import';
 import { searchOnlineCovers, type OnlineCoverCandidate } from '@/lib/cover';
 import {
   clearDesktopFolders,
+  deleteDesktopTrack,
   downloadAndInstallDesktopUpdate,
   getDesktopPrefs,
   getDesktopSystemVolume,
@@ -3435,6 +3436,14 @@ export function SonoraApp() {
         }
         removeTrack(track.id);
         showToast(t.deletedDeviceToast(track.title));
+      } else if (fromDevice && isDesktopWithFolders()) {
+        const res = await deleteDesktopTrack(track.url);
+        if (!res.ok) {
+          showToast(t.deleteFailedToast);
+          return;
+        }
+        removeTrack(track.id);
+        showToast(t.deletedDeviceToast(track.title));
       } else {
         removeTrack(track.id);
         showToast(t.deletedToast(track.title));
@@ -4726,7 +4735,7 @@ export function SonoraApp() {
                                   <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                   <span>{t.deleteFromLibrary}</span>
                                 </button>
-                                {isAndroidApp && track.url.includes('/__sonora_media__/') && (
+                                {(isAndroidApp || isDesktopFolderApp) && track.url.includes('/__sonora_media__/') && (
                                   <button
                                     type="button"
                                     role="menuitem"
@@ -5161,7 +5170,9 @@ export function SonoraApp() {
                 className="text-sm font-semibold text-[#f3efe6]"
               >
                 {deleteTarget.fromDevice
-                  ? t.deleteConfirmPermanent
+                  ? isDesktopFolderApp
+                    ? t.deleteConfirmDesktopTitle
+                    : t.deleteConfirmPermanent
                   : t.deleteConfirmTitle}
               </h2>
               <p
@@ -5169,7 +5180,11 @@ export function SonoraApp() {
                 className="text-xs text-[#b8b1a6] leading-relaxed"
               >
                 {deleteTarget.fromDevice
-                  ? `"${deleteTarget.track.title}". ${t.deleteConfirmHint}`
+                  ? `"${deleteTarget.track.title}". ${
+                      isDesktopFolderApp
+                        ? t.deleteConfirmDesktopHint
+                        : t.deleteConfirmHint
+                    }`
                   : t.deleteConfirmDesc(deleteTarget.track.title)}
               </p>
             </div>

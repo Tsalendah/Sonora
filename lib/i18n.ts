@@ -28,6 +28,8 @@ export interface Copy {
   deleteConfirmDesc: (title: string) => string;
   deleteConfirmPermanent: string;
   deleteConfirmHint: string;
+  deleteConfirmDesktopTitle: string;
+  deleteConfirmDesktopHint: string;
   cancel: string;
   delete: string;
   deletedToast: (title: string) => string;
@@ -227,6 +229,8 @@ const EN: Copy = {
   deleteConfirmDesc: (title) => `"${title}" will be removed from your Sonora library. The file stays on your device.`,
   deleteConfirmPermanent: 'Delete permanently from device?',
   deleteConfirmHint: 'This cannot be undone.',
+  deleteConfirmDesktopTitle: 'Move this file to the Recycle Bin?',
+  deleteConfirmDesktopHint: 'The file will be removed from this folder and can be restored from the Recycle Bin.',
   cancel: 'Cancel',
   delete: 'Delete',
   deletedToast: (title) => `Removed "${title}" from library`,
@@ -431,6 +435,8 @@ const ID: Copy = {
   deleteConfirmDesc: (title) => `"${title}" akan dihapus dari library Sonora. File tetap ada di perangkat kamu.`,
   deleteConfirmPermanent: 'Hapus permanen dari perangkat?',
   deleteConfirmHint: 'Tindakan ini tidak bisa dibatalkan.',
+  deleteConfirmDesktopTitle: 'Pindahkan file ini ke Recycle Bin?',
+  deleteConfirmDesktopHint: 'File akan dihapus dari folder ini dan bisa dikembalikan dari Recycle Bin.',
   cancel: 'Batal',
   delete: 'Hapus',
   deletedToast: (title) => `"${title}" dihapus dari library`,

@@ -18,6 +18,7 @@ interface SonoraDesktopBridge {
   pickFolder?(): Promise<NativeFolderResult>;
   restoreFolders?(): Promise<NativeFolderResult>;
   clearFolders?(): Promise<{ ok: boolean }>;
+  deleteTrack?(url: string): Promise<{ ok: boolean; error?: string }>;
   saveCover?(
     trackKey: string,
     mime: string,
@@ -84,6 +85,25 @@ export function restoreDesktopFolders(): Promise<NativeFolderResult> {
 
 export function clearDesktopFolders(): Promise<{ ok: boolean }> {
   return window.sonoraDesktop!.clearFolders!();
+}
+
+export async function deleteDesktopTrack(
+  url: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.sonoraDesktop?.deleteTrack !== 'function'
+  ) {
+    return {ok: false, error: 'Delete is not available on this desktop build'};
+  }
+  try {
+    return await window.sonoraDesktop.deleteTrack(url);
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err ?? 'Delete failed'),
+    };
+  }
 }
 
 export async function saveDesktopCover(

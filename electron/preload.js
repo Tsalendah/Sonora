@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld('sonoraDesktop', {
   pickFolder: () => ipcRenderer.invoke('sonora:pick-folder'),
   restoreFolders: () => ipcRenderer.invoke('sonora:restore-folders'),
   clearFolders: () => ipcRenderer.invoke('sonora:clear-folders'),
+  deleteTrack: (url) => ipcRenderer.invoke('sonora:delete-track', {url}),
   saveCover: (trackKey, mime, bytes) =>
     ipcRenderer.invoke('sonora:save-cover', {trackKey, mime, bytes}),
   getDesktopPrefs: () => ipcRenderer.invoke('sonora:get-desktop-prefs'),

@@ -416,6 +416,37 @@ if (!gotSingleInstanceLock) {
       return {ok: true};
     });
 
+    ipcMain.handle('sonora:delete-track', async (_event, payload) => {
+      const rawUrl = payload && typeof payload.url === 'string' ? payload.url : '';
+      let pathname = rawUrl;
+      try {
+        pathname = new URL(rawUrl, APP_ORIGIN).pathname;
+      } catch {
+        // Keep the raw value for validation below.
+      }
+      if (!pathname.startsWith(MEDIA_PREFIX)) {
+        return {ok: false, error: 'Track is not a scanned local file'};
+      }
+      const id = pathname.slice(MEDIA_PREFIX.length);
+      if (!MEDIA_ID_REGEX.test(id)) {
+        return {ok: false, error: 'Invalid track id'};
+      }
+      const filePath = mediaMap.get(id);
+      if (!filePath) {
+        return {ok: false, error: 'Track is no longer in the library'};
+      }
+      try {
+        await shell.trashItem(filePath);
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err || 'Delete failed'),
+        };
+      }
+      mediaMap.delete(id);
+      return {ok: true};
+    });
+
     ipcMain.handle('sonora:download-install-update', async (_event, options) => {
       const url = options && typeof options.url === 'string' ? options.url : '';
       const fileName = options && typeof options.fileName === 'string' ? options.fileName : '';

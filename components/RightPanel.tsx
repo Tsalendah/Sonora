@@ -390,14 +390,14 @@ export function RightPanel({
         })}
       </div>
 
-      {/* Reference IEM target curves: vertical list */}
+      {/* Approximate tuning style presets: vertical list */}
       <div className="pt-1 border-t border-[rgba(243,239,230,0.06)] space-y-1">
         <div className="flex items-center gap-1.5 px-0.5">
           <span className="text-[10px] font-mono uppercase tracking-wider text-[#9e978c]">
-            {language === 'id' ? 'Target IEM' : 'IEM targets'}
+            {language === 'id' ? 'Gaya Tuning' : 'Tuning Styles'}
           </span>
           <span className="text-[10px] text-[#756f66]">
-            {language === 'id' ? 'profil tuning IEM terkenal' : 'well-known IEM tunings'}
+            {language === 'id' ? 'preset karakter (perkiraan)' : 'approximate voicing presets'}
           </span>
         </div>
         <div className="flex items-stretch gap-2">
@@ -405,7 +405,7 @@ export function RightPanel({
             className="flex flex-col gap-0.5 min-w-0 w-[55%] overflow-y-auto pr-0.5"
             style={{ maxHeight: '172px' }}
             role="listbox"
-            aria-label={language === 'id' ? 'Target IEM' : 'IEM targets'}
+            aria-label={language === 'id' ? 'Gaya Tuning' : 'Tuning Styles'}
           >
             {IEM_TARGETS.map((target) => {
               const active = eq.preset === target.id;
@@ -451,6 +451,11 @@ export function RightPanel({
             </svg>
           </div>
         </div>
+        <p className="px-0.5 text-[10px] leading-relaxed text-[#756f66]">
+          {language === 'id'
+            ? 'Perkiraan 10-band, bukan pengukuran asli. Untuk koreksi AutoEq akurat, impor GraphicEQ: dari autoeq.app atau squig.link.'
+            : 'Approximate 10-band voicing, not measured FR. For real AutoEq, import GraphicEQ: from autoeq.app or squig.link.'}
+        </p>
       </div>
     </div>
   );

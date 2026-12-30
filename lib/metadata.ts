@@ -285,13 +285,34 @@ function findNullTerminator(bytes: Uint8Array, start: number, encoding: number):
   return pos + 1;
 }
 
-export function parseFlac(buffer: ArrayBuffer): ParsedTags {
-  const tags: ParsedTags = {};
-  if (buffer.byteLength < 8) return tags;
+const MAX_FLAC_PICTURE_BYTES = 20 * 1024 * 1024;
+
+function parseFlacPictureBlock(bytes: Uint8Array, offset: number, blockLength: number): string | undefined {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder('iso-8859-1');
+  let p = offset + 4; // skip picture type
+  if (p + 4 > offset + blockLength) return undefined;
+  const mimeLen = view.getUint32(p, false);
+  p += 4;
+  if (p + mimeLen + 4 > offset + blockLength) return undefined;
+  const rawMime = decoder.decode(bytes.subarray(p, p + mimeLen)).trim();
+  if (rawMime === '-->') return undefined;
+  const mime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime || 'image/jpeg';
+  p += mimeLen;
+  const descLen = view.getUint32(p, false);
+  p += 4 + descLen + 16; // skip width, height, depth, colors
+  if (p + 4 > offset + blockLength) return undefined;
+  const dataLen = view.getUint32(p, false);
+  p += 4;
+  if (dataLen <= 32 || p + dataLen > offset + blockLength) return undefined;
+  const imgBytes = bytes.slice(p, p + dataLen);
+  return URL.createObjectURL(new Blob([imgBytes], { type: mime }));
+}
+
+function getFlacMetadataStart(buffer: ArrayBuffer): number {
+  if (buffer.byteLength < 8) return -1;
   const view = new DataView(buffer);
   let startOffset = 0;
-
-  // Skip prepended ID3v2 header if present before 'fLaC' magic
   if (
     buffer.byteLength >= 10 &&
     String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2)) === 'ID3'
@@ -300,18 +321,104 @@ export function parseFlac(buffer: ArrayBuffer): ParsedTags {
     const tagSize = readSynchsafeInt(view, 6);
     startOffset = 10 + tagSize + ((flags & 0x10) !== 0 ? 10 : 0);
   }
-
-  if (startOffset + 8 > buffer.byteLength) return tags;
+  if (startOffset + 8 > buffer.byteLength) return -1;
   const magic = String.fromCharCode(
     view.getUint8(startOffset),
     view.getUint8(startOffset + 1),
     view.getUint8(startOffset + 2),
     view.getUint8(startOffset + 3)
   );
-  if (magic !== 'fLaC') return tags;
+  return magic === 'fLaC' ? startOffset + 4 : -1;
+}
 
+export function findFlacNextBlock(
+  buffer: ArrayBuffer
+): { nextOffset: number; done: boolean; pictureOffset?: number; pictureLength?: number } {
+  const start = getFlacMetadataStart(buffer);
+  if (start < 0) return { nextOffset: -1, done: true };
+  const view = new DataView(buffer);
+  let offset = start;
+  while (offset + 4 <= buffer.byteLength) {
+    const header = view.getUint8(offset);
+    const isLast = (header & 0x80) !== 0;
+    const blockType = header & 0x7f;
+    const blockLength =
+      (view.getUint8(offset + 1) << 16) |
+      (view.getUint8(offset + 2) << 8) |
+      view.getUint8(offset + 3);
+    const bodyOffset = offset + 4;
+    if (bodyOffset + blockLength > buffer.byteLength) {
+      if (blockType === 6 && blockLength > 32 && blockLength <= MAX_FLAC_PICTURE_BYTES) {
+        return {
+          nextOffset: offset,
+          done: false,
+          pictureOffset: bodyOffset,
+          pictureLength: blockLength,
+        };
+      }
+      return { nextOffset: bodyOffset + blockLength, done: isLast };
+    }
+    offset = bodyOffset + blockLength;
+    if (isLast) return { nextOffset: offset, done: true };
+  }
+  return { nextOffset: offset, done: false };
+}
+
+export async function fetchFlacCoverOverRange(
+  url: string,
+  initialBuffer: ArrayBuffer
+): Promise<string | null> {
+  const readRange = async (start: number, end: number): Promise<ArrayBuffer | null> => {
+    try {
+      const res = await fetch(url, { headers: { Range: `bytes=${start}-${end}` } });
+      return res.ok || res.status === 206 ? await res.arrayBuffer() : null;
+    } catch {
+      return null;
+    }
+  };
+
+  let state = findFlacNextBlock(initialBuffer);
+  if (state.done || state.nextOffset < 0) return null;
+
+  if (state.pictureOffset !== undefined && state.pictureLength !== undefined) {
+    const picBuf = await readRange(
+      state.pictureOffset,
+      state.pictureOffset + state.pictureLength - 1
+    );
+    if (!picBuf || picBuf.byteLength < state.pictureLength) return null;
+    return parseFlacPictureBlock(new Uint8Array(picBuf), 0, state.pictureLength) ?? null;
+  }
+
+  let cursor = state.nextOffset;
+  for (let i = 0; i < 16; i++) {
+    const hdrBuf = await readRange(cursor, cursor + 3);
+    if (!hdrBuf || hdrBuf.byteLength < 4) return null;
+    const view = new DataView(hdrBuf);
+    const header = view.getUint8(0);
+    const isLast = (header & 0x80) !== 0;
+    const blockType = header & 0x7f;
+    const blockLength =
+      (view.getUint8(1) << 16) | (view.getUint8(2) << 8) | view.getUint8(3);
+    const bodyStart = cursor + 4;
+    if (blockType === 6 && blockLength > 32 && blockLength <= MAX_FLAC_PICTURE_BYTES) {
+      const picBuf = await readRange(bodyStart, bodyStart + blockLength - 1);
+      if (!picBuf || picBuf.byteLength < blockLength) return null;
+      const cover = parseFlacPictureBlock(new Uint8Array(picBuf), 0, blockLength);
+      if (cover) return cover;
+    }
+    if (isLast) return null;
+    cursor = bodyStart + blockLength;
+  }
+  return null;
+}
+
+export function parseFlac(buffer: ArrayBuffer): ParsedTags {
+  const tags: ParsedTags = {};
+  const start = getFlacMetadataStart(buffer);
+  if (start < 0) return tags;
+  const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
-  let offset = startOffset + 4;
+  let offset = start;
 
   while (offset + 4 <= buffer.byteLength) {
     const header = view.getUint8(offset);
@@ -361,27 +468,8 @@ export function parseFlac(buffer: ArrayBuffer): ParsedTags {
         }
       }
     } else if (blockType === 6 && !tags.coverUrl) {
-      // PICTURE block (big-endian lengths)
-      const decoder = new TextDecoder('iso-8859-1');
-      let p = offset + 4; // skip picture type
-      if (p + 4 <= offset + blockLength) {
-        const mimeLen = view.getUint32(p, false);
-        p += 4;
-        if (p + mimeLen + 4 <= offset + blockLength) {
-          const mime = decoder.decode(bytes.subarray(p, p + mimeLen)) || 'image/jpeg';
-          p += mimeLen;
-          const descLen = view.getUint32(p, false);
-          p += 4 + descLen + 16; // skip width, height, depth, colors
-          if (p + 4 <= offset + blockLength) {
-            const dataLen = view.getUint32(p, false);
-            p += 4;
-            if (dataLen > 32 && p + dataLen <= offset + blockLength) {
-              const imgBytes = bytes.slice(p, p + dataLen);
-              tags.coverUrl = URL.createObjectURL(new Blob([imgBytes], { type: mime }));
-            }
-          }
-        }
-      }
+      const cover = parseFlacPictureBlock(bytes, offset, blockLength);
+      if (cover) tags.coverUrl = cover;
     }
 
     offset += blockLength;

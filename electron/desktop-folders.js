@@ -4,13 +4,92 @@ const path = require('path');
 const {Readable} = require('stream');
 
 const MEDIA_PREFIX = '/__sonora_media/';
+const COVER_PREFIX = '/__sonora_cover/';
 const SUPPORTED_EXTENSIONS = new Set(['flac', 'mp3', 'wav', 'm4a', 'ogg', 'opus', 'aac']);
+const SIDECAR_COVER_NAMES = new Set([
+  'cover.jpg',
+  'cover.jpeg',
+  'cover.png',
+  'cover.webp',
+  'folder.jpg',
+  'folder.jpeg',
+  'folder.png',
+  'folder.webp',
+  'front.jpg',
+  'front.jpeg',
+  'front.png',
+  'album.jpg',
+  'album.png',
+]);
+const COVER_MIME_EXT = {
+  'image/webp': '.webp',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+};
 const MAX_LRC_BYTES = 512 * 1024;
+const MAX_SIDECAR_COVER_BYTES = 10 * 1024 * 1024;
+const MAX_CACHED_COVER_BYTES = 256 * 1024;
 const MEDIA_ID_REGEX = /^[a-f0-9]{24}$/;
 
 function makeMediaId(filePath) {
   const normalized = path.resolve(filePath).toLowerCase();
   return crypto.createHash('sha1').update(normalized).digest('hex').slice(0, 24);
+}
+
+function makeCoverId(key) {
+  return crypto.createHash('sha1').update(String(key).toLowerCase()).digest('hex').slice(0, 24);
+}
+
+function findCachedCover(coverCacheDir, trackKey) {
+  if (!coverCacheDir) return null;
+  const id = makeCoverId(trackKey);
+  for (const ext of ['.webp', '.jpg', '.png']) {
+    const candidate = path.join(coverCacheDir, `${id}${ext}`);
+    try {
+      const stat = fs.statSync(candidate);
+      if (stat.isFile() && stat.size > 32) {
+        return {id, filePath: candidate};
+      }
+    } catch {
+      // Cache miss for this extension.
+    }
+  }
+  return null;
+}
+
+function saveCoverThumbnail(coverCacheDir, coverMap, trackKey, mime, bytes) {
+  if (!coverCacheDir || typeof trackKey !== 'string' || !trackKey.trim()) return null;
+  const ext = COVER_MIME_EXT[String(mime || '').toLowerCase()];
+  if (!ext) return null;
+  const buf = Buffer.isBuffer(bytes)
+    ? bytes
+    : bytes instanceof Uint8Array
+      ? Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      : bytes instanceof ArrayBuffer
+        ? Buffer.from(bytes)
+        : null;
+  if (!buf || buf.length <= 32 || buf.length > MAX_CACHED_COVER_BYTES) return null;
+  try {
+    fs.mkdirSync(coverCacheDir, {recursive: true});
+    const id = makeCoverId(trackKey);
+    const dest = path.join(coverCacheDir, `${id}${ext}`);
+    fs.writeFileSync(dest, buf);
+    if (coverMap) coverMap.set(id, dest);
+    return {id, coverUrl: `${COVER_PREFIX}${id}`};
+  } catch {
+    return null;
+  }
+}
+
+function clearCoverCache(coverCacheDir, coverMap) {
+  if (coverMap) coverMap.clear();
+  if (!coverCacheDir) return;
+  try {
+    fs.rmSync(coverCacheDir, {recursive: true, force: true});
+  } catch {
+    // Ignore cleanup failures.
+  }
 }
 
 function loadSavedFolders(stateFile) {
@@ -56,7 +135,7 @@ function isAudioExtension(fileName) {
   return SUPPORTED_EXTENSIONS.has(fileName.slice(dot + 1).toLowerCase());
 }
 
-function walkDirectory(rootDir, visitedDirs, mediaMap, tracks, lyrics) {
+function walkDirectory(rootDir, visitedDirs, mediaMap, coverMap, coverCacheDir, tracks, lyrics) {
   let realDir;
   try {
     realDir = fs.realpathSync(rootDir);
@@ -75,17 +154,36 @@ function walkDirectory(rootDir, visitedDirs, mediaMap, tracks, lyrics) {
   }
   entries.sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true, sensitivity: 'base'}));
 
+  let folderCoverUrl;
+  if (coverMap) {
+    for (const entry of entries) {
+      if (!SIDECAR_COVER_NAMES.has(entry.name.toLowerCase())) continue;
+      const imgPath = path.join(rootDir, entry.name);
+      try {
+        const stat = fs.statSync(imgPath);
+        if (stat.isFile() && stat.size > 32 && stat.size <= MAX_SIDECAR_COVER_BYTES) {
+          const cid = makeMediaId(imgPath);
+          coverMap.set(cid, imgPath);
+          folderCoverUrl = `${COVER_PREFIX}${cid}`;
+          break;
+        }
+      } catch {
+        // Ignore unreadable cover files.
+      }
+    }
+  }
+
   for (const entry of entries) {
     const fullPath = path.join(rootDir, entry.name);
     if (entry.isDirectory()) {
-      walkDirectory(fullPath, visitedDirs, mediaMap, tracks, lyrics);
+      walkDirectory(fullPath, visitedDirs, mediaMap, coverMap, coverCacheDir, tracks, lyrics);
       continue;
     }
     if (entry.isSymbolicLink()) {
       try {
         const stat = fs.statSync(fullPath);
         if (stat.isDirectory()) {
-          walkDirectory(fullPath, visitedDirs, mediaMap, tracks, lyrics);
+          walkDirectory(fullPath, visitedDirs, mediaMap, coverMap, coverCacheDir, tracks, lyrics);
           continue;
         }
         if (!stat.isFile()) continue;
@@ -107,10 +205,17 @@ function walkDirectory(rootDir, visitedDirs, mediaMap, tracks, lyrics) {
       if (!stat.isFile()) continue;
       const id = makeMediaId(fullPath);
       mediaMap.set(id, fullPath);
+      const trackKey = `${entry.name.toLowerCase()}::${stat.size}`;
+      const cached = findCachedCover(coverCacheDir, trackKey);
+      if (cached && coverMap) {
+        coverMap.set(cached.id, cached.filePath);
+      }
       tracks.push({
         fileName: entry.name,
         size: stat.size,
         url: `${MEDIA_PREFIX}${id}`,
+        ...(cached ? {coverUrl: `${COVER_PREFIX}${cached.id}`} : {}),
+        ...(folderCoverUrl ? {folderCoverUrl} : {}),
       });
     } else if (lower.endsWith('.lrc')) {
       try {
@@ -126,7 +231,7 @@ function walkDirectory(rootDir, visitedDirs, mediaMap, tracks, lyrics) {
   }
 }
 
-function scanFolders(dirs, mediaMap) {
+function scanFolders(dirs, mediaMap, coverMap, coverCacheDir) {
   const tracks = [];
   const lyrics = [];
   const folderNames = [];
@@ -148,7 +253,7 @@ function scanFolders(dirs, mediaMap) {
       seenFolders.add(name.toLowerCase());
       folderNames.push(name);
     }
-    walkDirectory(dir, visitedDirs, mediaMap, tracks, lyrics);
+    walkDirectory(dir, visitedDirs, mediaMap, coverMap, coverCacheDir, tracks, lyrics);
   }
 
   return {
@@ -246,13 +351,41 @@ function handleMediaRequest(filePath, request, mimeMap) {
   return new Response(Readable.toWeb(stream), {status: 200, headers});
 }
 
+function handleCoverRequest(filePath, mimeMap) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return new Response('Not found', {status: 404});
+  }
+  if (!stat.isFile()) {
+    return new Response('Not found', {status: 404});
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  const contentType = mimeMap[ext] || 'image/jpeg';
+  const stream = fs.createReadStream(filePath);
+  return new Response(Readable.toWeb(stream), {
+    status: 200,
+    headers: {
+      'Content-Type': contentType,
+      'Content-Length': String(stat.size),
+      'Cache-Control': 'public, max-age=86400',
+    },
+  });
+}
+
 module.exports = {
   MEDIA_PREFIX,
+  COVER_PREFIX,
   MEDIA_ID_REGEX,
   makeMediaId,
+  makeCoverId,
   loadSavedFolders,
   saveFolders,
   scanFolders,
+  saveCoverThumbnail,
+  clearCoverCache,
   parseByteRange,
   handleMediaRequest,
+  handleCoverRequest,
 };

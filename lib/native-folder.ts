@@ -11,6 +11,7 @@ export interface NativeTrackItem {
   bitrate?: number;
   sampleRate?: number;
   coverUrl?: string;
+  folderCoverUrl?: string;
 }
 
 export interface NativeLyricItem {
@@ -28,6 +29,7 @@ export interface NativeMetadataUpdate {
   bitrate?: number;
   sampleRate?: number;
   coverUrl?: string;
+  folderCoverUrl?: string;
 }
 
 export interface NativeFolderResult {

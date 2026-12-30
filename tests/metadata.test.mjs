@@ -32,18 +32,22 @@ function loadTs(relPath) {
 const { formatTime } = loadTs('lib/constants.ts');
 const { parseGraphicEq } = loadTs('lib/eq-import.ts');
 const { cleanTrackText } = loadTs('lib/lyrics.ts');
-const { parseId3v2, parseFlac, parseLrc, buildM3U8Content } = loadTs('lib/metadata.ts');
+const { parseId3v2, parseFlac, findFlacNextBlock, parseLrc, buildM3U8Content } = loadTs('lib/metadata.ts');
 const { resolveStaticFile } = require(path.join(rootDir, 'electron', 'resolve-static.js'));
 const {
   MEDIA_PREFIX,
+  COVER_PREFIX,
   loadSavedFolders,
   saveFolders,
   scanFolders,
+  saveCoverThumbnail,
+  clearCoverCache,
   parseByteRange,
 } = require(path.join(rootDir, 'electron', 'desktop-folders.js'));
 const {
   validateUpdateUrl,
   sanitizeInstallerName,
+  cleanupOldUpdates,
 } = require(path.join(rootDir, 'electron', 'desktop-updater.js'));
 
 function encodeSynchsafe(n) {
@@ -277,4 +281,80 @@ test('desktop-updater validates GitHub HTTPS URLs and sanitizes installer filena
   assert.equal(sanitizeInstallerName('../../sonora-v1.9.2-setup-x64.exe'), 'sonora-v1.9.2-setup-x64.exe');
   assert.equal(sanitizeInstallerName('bad.msi'), 'sonora-update-setup-x64.exe');
   assert.equal(sanitizeInstallerName(''), 'sonora-update-setup-x64.exe');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sonora-upd-clean-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'sonora-v1.9.1-setup-x64.exe'), 'old');
+    fs.writeFileSync(path.join(tmp, 'sonora-v1.9.2-setup-x64.exe'), 'new');
+    fs.writeFileSync(path.join(tmp, 'keep.txt'), 'note');
+    assert.equal(cleanupOldUpdates(tmp, 'sonora-v1.9.2-setup-x64.exe'), 1);
+    assert.deepEqual(fs.readdirSync(tmp).sort(), ['keep.txt', 'sonora-v1.9.2-setup-x64.exe']);
+    assert.equal(cleanupOldUpdates(tmp), 1);
+    assert.deepEqual(fs.readdirSync(tmp), ['keep.txt']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('findFlacNextBlock locates truncated PICTURE blocks and skips oversized non-picture blocks', () => {
+  const picLen = 500;
+  const picHeader = Buffer.from([
+    0x80 | 6,
+    (picLen >> 16) & 0xff,
+    (picLen >> 8) & 0xff,
+    picLen & 0xff,
+  ]);
+  const truncPic = Buffer.concat([Buffer.from('fLaC', 'ascii'), picHeader, Buffer.alloc(10)]);
+  assert.deepEqual(
+    findFlacNextBlock(truncPic.buffer.slice(truncPic.byteOffset, truncPic.byteOffset + truncPic.byteLength)),
+    { nextOffset: 4, done: false, pictureOffset: 8, pictureLength: 500 }
+  );
+
+  const padLen = 400;
+  const padHeader = Buffer.from([
+    1, // PADDING, not last
+    (padLen >> 16) & 0xff,
+    (padLen >> 8) & 0xff,
+    padLen & 0xff,
+  ]);
+  const truncPad = Buffer.concat([Buffer.from('fLaC', 'ascii'), padHeader, Buffer.alloc(10)]);
+  assert.deepEqual(
+    findFlacNextBlock(truncPad.buffer.slice(truncPad.byteOffset, truncPad.byteOffset + truncPad.byteLength)),
+    { nextOffset: 8 + padLen, done: false }
+  );
+});
+
+test('desktop-folders detects sidecar cover, persists cover thumbnails, and clears cache', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sonora-covers-'));
+  try {
+    const musicDir = path.join(dir, 'Music');
+    const cacheDir = path.join(dir, 'cover-cache');
+    fs.mkdirSync(musicDir, { recursive: true });
+    fs.writeFileSync(path.join(musicDir, 'song.flac'), Buffer.alloc(16));
+    fs.writeFileSync(path.join(musicDir, 'cover.jpg'), Buffer.alloc(64, 0xff));
+
+    const mediaMap = new Map();
+    const coverMap = new Map();
+    const first = scanFolders([musicDir], mediaMap, coverMap, cacheDir);
+    assert.equal(first.tracks.length, 1);
+    assert.equal(first.tracks[0].coverUrl, undefined);
+    assert.ok(first.tracks[0].folderCoverUrl.startsWith(COVER_PREFIX));
+
+    const key = 'song.flac::16';
+    assert.equal(saveCoverThumbnail(cacheDir, coverMap, key, 'text/plain', Buffer.alloc(64)), null);
+    assert.equal(saveCoverThumbnail(cacheDir, coverMap, key, 'image/webp', Buffer.alloc(10)), null);
+    const saved = saveCoverThumbnail(cacheDir, coverMap, key, 'image/webp', Buffer.alloc(64, 0xaa));
+    assert.ok(saved && saved.coverUrl.startsWith(COVER_PREFIX));
+
+    const secondCoverMap = new Map();
+    const second = scanFolders([musicDir], new Map(), secondCoverMap, cacheDir);
+    assert.equal(second.tracks[0].coverUrl, saved.coverUrl);
+    assert.ok(secondCoverMap.has(saved.id));
+
+    clearCoverCache(cacheDir, secondCoverMap);
+    assert.equal(secondCoverMap.size, 0);
+    assert.equal(fs.existsSync(cacheDir), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -56,15 +56,21 @@ import { searchOnlineCovers, type OnlineCoverCandidate } from '@/lib/cover';
 import {
   clearDesktopFolders,
   downloadAndInstallDesktopUpdate,
+  getDesktopPrefs,
   getDesktopSystemVolume,
   isDesktopWithFolders,
+  isDesktopWithPrefs,
   isDesktopWithSystemVolume,
   isDesktopWithUpdater,
+  onDesktopTrayAction,
   onDesktopUpdateProgress,
   onDesktopVolumeChanged,
   pickDesktopFolder,
   restoreDesktopFolders,
+  saveDesktopCover,
+  setDesktopPrefs,
   setDesktopSystemVolume,
+  type DesktopPrefs,
 } from '@/lib/desktop-volume';
 import { fetchOnlineLyrics, getCachedLyrics, saveCachedLyrics } from '@/lib/lyrics';
 import {
@@ -73,6 +79,7 @@ import {
   downscaleCoverUrl,
   exportPlaylistToM3U8,
   extractDominantColor,
+  fetchFlacCoverOverRange,
   getExtension,
   isSupportedAudioFile,
   makeTrackKey,
@@ -285,6 +292,9 @@ export function SonoraApp() {
   const [language, setLanguage] = useState<Language>('id');
   const t = getCopy(language);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [nowPlayingPanelOpen, setNowPlayingPanelOpen] = useState(false);
+  const [eqDialogOpen, setEqDialogOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightTab>('lyrics');
   const [showVisualizer, setShowVisualizer] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -312,6 +322,7 @@ export function SonoraApp() {
   });
   const [isAndroidApp, setIsAndroidApp] = useState(false);
   const [isDesktopFolderApp, setIsDesktopFolderApp] = useState(false);
+  const [desktopPrefs, setDesktopPrefsState] = useState<DesktopPrefs | null>(null);
   const desktopSysVolRef = useRef(false);
   const [appVersion, setAppVersion] = useState<string | null>(
     process.env.NEXT_PUBLIC_APP_VERSION || null
@@ -662,9 +673,33 @@ export function SonoraApp() {
     }
   }, []);
 
+  // Load Electron desktop preferences (volume sync, minimize to tray).
+  useEffect(() => {
+    if (!isDesktopWithPrefs()) return;
+    let cancelled = false;
+    void getDesktopPrefs().then((prefs) => {
+      if (!cancelled && prefs) setDesktopPrefsState(prefs);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleDesktopPrefsChange = useCallback(async (patch: Partial<DesktopPrefs>) => {
+    const updated = await setDesktopPrefs(patch);
+    if (updated) setDesktopPrefsState(updated);
+  }, []);
+
   // Sync Windows desktop system master volume back to app (OS -> app only).
   useEffect(() => {
     if (!isDesktopWithSystemVolume()) return;
+    if (desktopPrefs && !desktopPrefs.systemVolumeSync) {
+      desktopSysVolRef.current = false;
+      if (audioRef.current) {
+        audioRef.current.volume = mutedRef.current ? 0 : volumeRef.current;
+      }
+      return;
+    }
     let disposed = false;
     const applySysVol = (sysVol: number) => {
       const clamped = clamp(sysVol, 0, 1);
@@ -689,6 +724,15 @@ export function SonoraApp() {
       disposed = true;
       off();
     };
+  }, [desktopPrefs]);
+
+  // Listen to Electron system tray playback controls.
+  useEffect(() => {
+    return onDesktopTrayAction((action) => {
+      if (action === 'toggle') void playbackHandlersRef.current.togglePlay();
+      else if (action === 'next') void playbackHandlersRef.current.handleNext();
+      else if (action === 'prev') void playbackHandlersRef.current.handlePrev();
+    });
   }, []);
 
   // Sync Android system media volume back to app (phone -> app only).
@@ -816,9 +860,12 @@ export function SonoraApp() {
 
     fetch(absUrl, { headers: { Range: 'bytes=0-6291455' } })
       .then((res) => (res.ok || res.status === 206 ? res.arrayBuffer() : null))
-      .then((buf) => {
+      .then(async (buf) => {
         if (!buf || cancelled) return null;
-        return format === 'MP3' ? parseId3v2(buf).coverUrl ?? null : parseFlac(buf).coverUrl ?? null;
+        if (format === 'MP3') return parseId3v2(buf).coverUrl ?? null;
+        const embedded = parseFlac(buf).coverUrl;
+        if (embedded) return embedded;
+        return fetchFlacCoverOverRange(absUrl, buf);
       })
       .then((url) => {
         if (!url) return;
@@ -956,6 +1003,14 @@ export function SonoraApp() {
         setInfoTrack(null);
         return;
       }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return;
+      }
+      if (eqDialogOpen && (nowPlayingOpen ? nowPlayingPanelOpen : rightPanelOpen)) {
+        setEqDialogOpen(false);
+        return;
+      }
       if (sortMenuOpen) {
         setSortMenuOpen(false);
         return;
@@ -968,8 +1023,15 @@ export function SonoraApp() {
         setPlaylistMenuTrackId(null);
         return;
       }
+      if (nowPlayingOpen && nowPlayingPanelOpen) {
+        setNowPlayingPanelOpen(false);
+        setEqDialogOpen(false);
+        return;
+      }
       if (nowPlayingOpen) {
         setNowPlayingOpen(false);
+        setNowPlayingPanelOpen(false);
+        setEqDialogOpen(false);
         return;
       }
       if (mobileSidebarOpen) {
@@ -978,10 +1040,19 @@ export function SonoraApp() {
       }
       if (rightPanelOpen && window.innerWidth < 1280) {
         setRightPanelOpen(false);
+        setEqDialogOpen(false);
         return;
       }
       if (searchQuery.trim().length > 0) {
         setSearchQuery('');
+        return;
+      }
+      if (activeView === 'artists' && selectedArtist !== null) {
+        setSelectedArtist(null);
+        return;
+      }
+      if (activeView === 'albums' && selectedAlbum !== null) {
+        setSelectedAlbum(null);
         return;
       }
       if (activeView !== 'all') {
@@ -995,12 +1066,17 @@ export function SonoraApp() {
     coverTrack,
     deleteTarget,
     deletingTrack,
+    eqDialogOpen,
     infoTrack,
     mobileSidebarOpen,
     nowPlayingOpen,
+    nowPlayingPanelOpen,
     playlistMenuTrackId,
     rightPanelOpen,
     searchQuery,
+    selectedAlbum,
+    selectedArtist,
+    settingsOpen,
     sleepMenuOpen,
     sortMenuOpen,
   ]);
@@ -1440,6 +1516,7 @@ export function SonoraApp() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
         if (deleteTarget) {
           if (!deletingTrack) setDeleteTarget(null);
           return;
@@ -1456,6 +1533,14 @@ export function SonoraApp() {
           setInfoTrack(null);
           return;
         }
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
+        if (eqDialogOpen && (nowPlayingOpen ? nowPlayingPanelOpen : rightPanelOpen)) {
+          setEqDialogOpen(false);
+          return;
+        }
         if (sortMenuOpen) {
           setSortMenuOpen(false);
           return;
@@ -1468,8 +1553,15 @@ export function SonoraApp() {
           setPlaylistMenuTrackId(null);
           return;
         }
+        if (nowPlayingOpen && nowPlayingPanelOpen) {
+          setNowPlayingPanelOpen(false);
+          setEqDialogOpen(false);
+          return;
+        }
         if (nowPlayingOpen) {
           setNowPlayingOpen(false);
+          setNowPlayingPanelOpen(false);
+          setEqDialogOpen(false);
           return;
         }
         if (mobileSidebarOpen) {
@@ -1478,6 +1570,7 @@ export function SonoraApp() {
         }
         if (rightPanelOpen && window.innerWidth < 1280) {
           setRightPanelOpen(false);
+          setEqDialogOpen(false);
           return;
         }
       }
@@ -1520,7 +1613,7 @@ export function SonoraApp() {
         e.preventDefault();
         handleToggleMute();
       } else if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (searchInputRef.current) {
+        if (searchInputRef.current && !nowPlayingOpen && !settingsOpen && !eqDialogOpen) {
           e.preventDefault();
           searchInputRef.current.focus();
           searchInputRef.current.select();
@@ -1531,16 +1624,46 @@ export function SonoraApp() {
       } else if (e.key.toLowerCase() === 'p' && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         void handlePrev();
-      } else if (e.key.toLowerCase() === 'l' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      } else if (e.key.toLowerCase() === 'f' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (settingsOpen || eqDialogOpen || !currentTrack) return;
         e.preventDefault();
-        setRightTab('lyrics');
-        setRightPanelOpen((o) => (rightTab === 'lyrics' ? !o : true));
+        const key = currentTrack.key;
+        setFavoriteKeys((prev) =>
+          prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
+        );
+      } else if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (settingsOpen || eqDialogOpen) return;
+        e.preventDefault();
+        playedInShuffleRef.current.clear();
+        setShuffle((s) => !s);
+      } else if (e.key.toLowerCase() === 'r' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (settingsOpen || eqDialogOpen) return;
+        e.preventDefault();
+        setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
+      } else if (e.key.toLowerCase() === 'l' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (settingsOpen || eqDialogOpen) return;
+        e.preventDefault();
+        if (nowPlayingOpen) {
+          if (nowPlayingPanelOpen && rightTab === 'lyrics') {
+            setNowPlayingPanelOpen(false);
+            setEqDialogOpen(false);
+          } else {
+            setRightTab('lyrics');
+            setNowPlayingPanelOpen(true);
+          }
+        } else if (rightPanelOpen && rightTab === 'lyrics') {
+          setRightPanelOpen(false);
+          setEqDialogOpen(false);
+        } else {
+          setRightTab('lyrics');
+          setRightPanelOpen(true);
+        }
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [coverTrack, deleteTarget, deletingTrack, handleNext, handlePrev, handleSeek, handleToggleMute, handleVolumeChange, infoTrack, mobileSidebarOpen, nowPlayingOpen, playlistMenuTrackId, rightPanelOpen, rightTab, sleepMenuOpen, sortMenuOpen, togglePlay]);
+  }, [coverTrack, currentTrack, deleteTarget, deletingTrack, eqDialogOpen, handleNext, handlePrev, handleSeek, handleToggleMute, handleVolumeChange, infoTrack, mobileSidebarOpen, nowPlayingOpen, nowPlayingPanelOpen, playlistMenuTrackId, rightPanelOpen, rightTab, settingsOpen, sleepMenuOpen, sortMenuOpen, togglePlay]);
 
   // Import pipeline (files, folders, drag and drop, .lrc auto-pairing)
 
@@ -1809,10 +1932,13 @@ export function SonoraApp() {
         const cachedLyr = !matchedLrc ? getCachedLyrics(key) : null;
         const cachedSynced = cachedLyr?.synced ? parseLrc(cachedLyr.synced) : undefined;
         const hasCachedSynced = Boolean(cachedSynced && cachedSynced.length > 0);
+        const format = detectFormat(item.fileName);
         const absUrl = new URL(item.url, window.location.origin).href;
         const absCoverUrl = item.coverUrl
           ? new URL(item.coverUrl, window.location.origin).href
-          : undefined;
+          : item.folderCoverUrl && format !== 'MP3' && format !== 'FLAC'
+            ? new URL(item.folderCoverUrl, window.location.origin).href
+            : undefined;
         const nextBitrate = item.bitrate && item.bitrate > 0 ? item.bitrate : prevMeta?.bitrate;
         const nextSampleRate =
           item.sampleRate && item.sampleRate > 0 ? item.sampleRate : prevMeta?.sampleRate;
@@ -1824,7 +1950,7 @@ export function SonoraApp() {
           title: item.title || prevMeta?.title || fallback.title,
           artist: item.artist || prevMeta?.artist || fallback.artist,
           album: item.album || prevMeta?.album || 'Local Library',
-          format: detectFormat(item.fileName),
+          format,
           duration: item.duration && item.duration > 0 ? item.duration : prevMeta?.duration ?? 0,
           fileSize: item.size,
           ...(nextBitrate && nextBitrate > 0 ? { bitrate: nextBitrate } : {}),
@@ -1905,7 +2031,8 @@ export function SonoraApp() {
           const key = makeTrackKey(item.fileName, item.size);
           const existing = existingByKey.get(key);
           const format = detectFormat(item.fileName);
-          const needsCover = !coverCacheRef.current[key] && !existing?.coverUrl;
+          const hasCachedCover = Boolean(coverCacheRef.current[key] || item.coverUrl || existing?.coverUrl);
+          const needsCover = !hasCachedCover;
           const needsTags =
             (format === 'MP3' || format === 'FLAC') &&
             (needsCover || !existing?.sampleRate || !existing?.bitrate);
@@ -1918,6 +2045,7 @@ export function SonoraApp() {
             artist?: string;
             album?: string;
             coverUrl?: string;
+            isCoverBlobUrl?: boolean;
             bitrate?: number;
             sampleRate?: number;
           } = {};
@@ -1928,10 +2056,31 @@ export function SonoraApp() {
                 .then(async (buf) => {
                   if (!buf) return {};
                   const parsed = format === 'MP3' ? parseId3v2(buf) : parseFlac(buf);
-                  if (parsed.coverUrl) {
-                    parsed.coverUrl = await downscaleCoverUrl(parsed.coverUrl, 160);
+                  if (format === 'FLAC' && !parsed.coverUrl && needsCover) {
+                    const lateCover = await fetchFlacCoverOverRange(absUrl, buf);
+                    if (lateCover) parsed.coverUrl = lateCover;
                   }
-                  return parsed;
+                  let isCoverBlobUrl = Boolean(parsed.coverUrl);
+                  if (parsed.coverUrl) {
+                    const thumbUrl = await downscaleCoverUrl(parsed.coverUrl, 160);
+                    parsed.coverUrl = thumbUrl;
+                    try {
+                      const thumbBlob = await fetch(thumbUrl).then((r) => r.blob());
+                      const bytes = new Uint8Array(await thumbBlob.arrayBuffer());
+                      const cachedPath = await saveDesktopCover(key, thumbBlob.type, bytes);
+                      if (cachedPath) {
+                        URL.revokeObjectURL(thumbUrl);
+                        parsed.coverUrl = new URL(cachedPath, window.location.origin).href;
+                        isCoverBlobUrl = false;
+                      }
+                    } catch {
+                      // Keep in-memory blob URL when disk cache write fails.
+                    }
+                  } else if (needsCover && item.folderCoverUrl) {
+                    parsed.coverUrl = new URL(item.folderCoverUrl, window.location.origin).href;
+                    isCoverBlobUrl = false;
+                  }
+                  return { ...parsed, isCoverBlobUrl };
                 })
                 .catch(() => ({}))
             : Promise.resolve({});
@@ -1945,7 +2094,7 @@ export function SonoraApp() {
 
       if (importGenRef.current !== myGen) {
         for (const s of settled) {
-          if (s.status === 'fulfilled' && s.value?.tags.coverUrl) {
+          if (s.status === 'fulfilled' && s.value?.tags.isCoverBlobUrl && s.value?.tags.coverUrl) {
             URL.revokeObjectURL(s.value.tags.coverUrl);
           }
         }
@@ -1962,6 +2111,7 @@ export function SonoraApp() {
             artist?: string;
             album?: string;
             coverUrl?: string;
+            isCoverBlobUrl?: boolean;
             bitrate?: number;
             sampleRate?: number;
           };
@@ -2000,10 +2150,10 @@ export function SonoraApp() {
           let nextIsCoverBlobUrl = tr.isCoverBlobUrl;
           if (u.tags.coverUrl) {
             if (coverCacheRef.current[tr.key] || tr.coverUrl) {
-              obsoleteCoverUrls.push(u.tags.coverUrl);
+              if (u.tags.isCoverBlobUrl) obsoleteCoverUrls.push(u.tags.coverUrl);
             } else {
               nextCoverUrl = u.tags.coverUrl;
-              nextIsCoverBlobUrl = true;
+              nextIsCoverBlobUrl = Boolean(u.tags.isCoverBlobUrl);
             }
           }
 
@@ -3206,6 +3356,8 @@ export function SonoraApp() {
         el.load();
       }
       setCurrentTrackId(null);
+      setNowPlayingPanelOpen(false);
+      setNowPlayingOpen(false);
       setIsPlaying(false);
       setDuration(0);
     }
@@ -3266,7 +3418,9 @@ export function SonoraApp() {
     setQueueIds([]);
     setFolderNames([]);
     setCurrentTrackId(null);
+    setNowPlayingPanelOpen(false);
     setNowPlayingOpen(false);
+    setEqDialogOpen(false);
     setIsPlaying(false);
     setDuration(0);
     setPlaybackError(null);
@@ -3661,6 +3815,10 @@ export function SonoraApp() {
           onDownloadUpdate={handleDownloadUpdate}
           language={language}
           onLanguageChange={setLanguage}
+          desktopPrefs={desktopPrefs}
+          onDesktopPrefsChange={(patch) => void handleDesktopPrefsChange(patch)}
+          settingsOpen={settingsOpen}
+          onSettingsOpenChange={setSettingsOpen}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
@@ -3882,7 +4040,10 @@ export function SonoraApp() {
                 <button
                   type="button"
                   aria-pressed={rightPanelOpen}
-                  onClick={() => setRightPanelOpen((o) => !o)}
+                  onClick={() => {
+                    if (rightPanelOpen) setEqDialogOpen(false);
+                    setRightPanelOpen(!rightPanelOpen);
+                  }}
                   aria-label="Toggle side panel"
                   className="hidden sm:flex xl:hidden min-h-[36px] min-w-[36px] items-center justify-center rounded-md bg-[#1c1b18] border border-[rgba(243,239,230,0.1)] text-[#f3efe6] hover:bg-[#24231f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                 >
@@ -4579,8 +4740,13 @@ export function SonoraApp() {
 
         {/* Right Collapsible Panel (Lyrics / Equalizer / Queue) */}
         <RightPanel
-          open={rightPanelOpen}
-          onClose={() => setRightPanelOpen(false)}
+          open={nowPlayingOpen ? nowPlayingPanelOpen : rightPanelOpen}
+          forceOverlay={nowPlayingOpen}
+          onClose={() => {
+            setEqDialogOpen(false);
+            if (nowPlayingOpen) setNowPlayingPanelOpen(false);
+            else setRightPanelOpen(false);
+          }}
           tab={rightTab}
           onTabChange={setRightTab}
           currentTrack={currentTrack}
@@ -4618,6 +4784,8 @@ export function SonoraApp() {
           onRemoveFromQueue={(id) => setQueueIds((prev) => prev.filter((qid) => qid !== id))}
           onMoveQueueTrack={handleMoveQueueTrack}
           onClearQueue={handleClearQueue}
+          eqDialogOpen={(nowPlayingOpen ? nowPlayingPanelOpen : rightPanelOpen) && eqDialogOpen}
+          onEqDialogOpenChange={setEqDialogOpen}
           language={language}
         />
       </div>
@@ -4653,9 +4821,16 @@ export function SonoraApp() {
           if (currentTrack) toggleFavorite(currentTrack.key);
         }}
         onToggleVisualizer={() => setShowVisualizer((v) => !v)}
-        onToggleRightPanel={() => setRightPanelOpen((o) => !o)}
+        onToggleRightPanel={() => {
+          if (rightPanelOpen) setEqDialogOpen(false);
+          setRightPanelOpen(!rightPanelOpen);
+        }}
         onOpenNowPlaying={() => {
-          if (currentTrack) setNowPlayingOpen(true);
+          if (currentTrack) {
+            setEqDialogOpen(false);
+            setNowPlayingPanelOpen(false);
+            setNowPlayingOpen(true);
+          }
         }}
         sleepLabel={sleepLabel}
         sleepMenuOpen={sleepMenuOpen}
@@ -4967,7 +5142,11 @@ export function SonoraApp() {
 
       <NowPlayingSheet
         open={nowPlayingOpen}
-        onClose={() => setNowPlayingOpen(false)}
+        onClose={() => {
+          setEqDialogOpen(false);
+          setNowPlayingPanelOpen(false);
+          setNowPlayingOpen(false);
+        }}
         currentTrack={nowPlayingTrack}
         isPlaying={isPlaying}
         audioRef={audioRef}
@@ -4999,9 +5178,8 @@ export function SonoraApp() {
           if (currentTrack) toggleFavorite(currentTrack.key);
         }}
         onOpenPanelTab={(tab) => {
-          setNowPlayingOpen(false);
           setRightTab(tab);
-          setRightPanelOpen(true);
+          setNowPlayingPanelOpen(true);
         }}
         onToggleSleepMenu={() => setSleepMenuOpen((o) => !o)}
         language={language}

@@ -4,6 +4,13 @@ import type {
   UpdateDownloadResult,
 } from './native-folder';
 
+export interface DesktopPrefs {
+  systemVolumeSync: boolean;
+  minimizeToTray: boolean;
+}
+
+export type DesktopTrayAction = 'toggle' | 'next' | 'prev';
+
 interface SonoraDesktopBridge {
   getSystemVolume(): Promise<number | null>;
   setSystemVolume(volume: number): Promise<boolean>;
@@ -11,6 +18,14 @@ interface SonoraDesktopBridge {
   pickFolder?(): Promise<NativeFolderResult>;
   restoreFolders?(): Promise<NativeFolderResult>;
   clearFolders?(): Promise<{ ok: boolean }>;
+  saveCover?(
+    trackKey: string,
+    mime: string,
+    bytes: Uint8Array
+  ): Promise<{ id: string; coverUrl: string } | null>;
+  getDesktopPrefs?(): Promise<DesktopPrefs>;
+  setDesktopPrefs?(patch: Partial<DesktopPrefs>): Promise<DesktopPrefs>;
+  onTrayAction?(handler: (action: DesktopTrayAction) => void): () => void;
   downloadAndInstallUpdate?(url: string, fileName: string): Promise<UpdateDownloadResult>;
   onUpdateDownloadProgress?(handler: (progress: UpdateDownloadProgress) => void): () => void;
 }
@@ -69,6 +84,55 @@ export function restoreDesktopFolders(): Promise<NativeFolderResult> {
 
 export function clearDesktopFolders(): Promise<{ ok: boolean }> {
   return window.sonoraDesktop!.clearFolders!();
+}
+
+export async function saveDesktopCover(
+  trackKey: string,
+  mime: string,
+  bytes: Uint8Array
+): Promise<string | null> {
+  if (typeof window === 'undefined' || typeof window.sonoraDesktop?.saveCover !== 'function') {
+    return null;
+  }
+  try {
+    const res = await window.sonoraDesktop.saveCover(trackKey, mime, bytes);
+    return res?.coverUrl ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function isDesktopWithPrefs(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.sonoraDesktop?.getDesktopPrefs === 'function' &&
+    typeof window.sonoraDesktop?.setDesktopPrefs === 'function'
+  );
+}
+
+export async function getDesktopPrefs(): Promise<DesktopPrefs | null> {
+  if (!isDesktopWithPrefs()) return null;
+  try {
+    return await window.sonoraDesktop!.getDesktopPrefs!();
+  } catch {
+    return null;
+  }
+}
+
+export async function setDesktopPrefs(patch: Partial<DesktopPrefs>): Promise<DesktopPrefs | null> {
+  if (!isDesktopWithPrefs()) return null;
+  try {
+    return await window.sonoraDesktop!.setDesktopPrefs!(patch);
+  } catch {
+    return null;
+  }
+}
+
+export function onDesktopTrayAction(handler: (action: DesktopTrayAction) => void): () => void {
+  if (typeof window === 'undefined' || typeof window.sonoraDesktop?.onTrayAction !== 'function') {
+    return () => {};
+  }
+  return window.sonoraDesktop.onTrayAction(handler);
 }
 
 export function isDesktopWithUpdater(): boolean {

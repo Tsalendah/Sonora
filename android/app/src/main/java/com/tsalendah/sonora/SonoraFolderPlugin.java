@@ -118,6 +118,29 @@ public class SonoraFolderPlugin extends Plugin {
         super.load();
         activeInstance = this;
         registerVolumeReceiver();
+        final Context ctx = getContext().getApplicationContext();
+        try {
+            executor.execute(() -> {
+                File extBase = ctx.getExternalFilesDir(null);
+                if (extBase != null) deleteOldApks(new File(extBase, "updates"), null);
+                deleteOldApks(new File(ctx.getFilesDir(), "updates"), null);
+            });
+        } catch (RejectedExecutionException ignored) {
+        }
+    }
+
+    private static void deleteOldApks(File dir, String keepFileName) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            if (!name.toLowerCase(Locale.ROOT).endsWith(".apk")) continue;
+            if (keepFileName != null && name.equalsIgnoreCase(keepFileName)) continue;
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
     }
 
     private void registerVolumeReceiver() {
@@ -1043,6 +1066,7 @@ public class SonoraFolderPlugin extends Plugin {
             // Download directly to the app-private dir with a plain HTTP stream so
             // we can track progress and re-use the file for the install intent.
             executor.execute(() -> {
+                deleteOldApks(targetDir, apkFileName);
                 HttpURLConnection conn = null;
                 try {
                     URL target = new URL(url);

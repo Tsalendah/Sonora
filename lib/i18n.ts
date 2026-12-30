@@ -188,6 +188,13 @@ export interface Copy {
   eqImportPlaceholder: string;
   eqImportedToast: string;
   eqImportInvalidToast: string;
+  desktopSettingsLabel: string;
+  systemVolumeSync: string;
+  systemVolumeSyncHint: string;
+  minimizeToTray: string;
+  minimizeToTrayHint: string;
+  stateOn: string;
+  stateOff: string;
 }
 
 const EN: Copy = {
@@ -382,6 +389,13 @@ const EN: Copy = {
   eqImportPlaceholder: 'Paste GraphicEQ: 20 -2.0; 64 1.5; ...',
   eqImportedToast: 'GraphicEQ imported',
   eqImportInvalidToast: 'Invalid GraphicEQ text',
+  desktopSettingsLabel: 'Desktop',
+  systemVolumeSync: 'Windows Volume Sync',
+  systemVolumeSyncHint: 'Turn off to save ~60-100 MB RAM (powershell.exe).',
+  minimizeToTray: 'Minimize to Tray',
+  minimizeToTrayHint: 'Closing the window keeps playing in the background.',
+  stateOn: 'On',
+  stateOff: 'Off',
 };
 
 const ID: Copy = {
@@ -576,6 +590,13 @@ const ID: Copy = {
   eqImportPlaceholder: 'Tempel GraphicEQ: 20 -2.0; 64 1.5; ...',
   eqImportedToast: 'GraphicEQ berhasil diimpor',
   eqImportInvalidToast: 'Format GraphicEQ tidak valid',
+  desktopSettingsLabel: 'Desktop',
+  systemVolumeSync: 'Sinkron Volume Windows',
+  systemVolumeSyncHint: 'Matikan untuk menghemat ~60-100 MB RAM (powershell.exe).',
+  minimizeToTray: 'Sembunyikan ke System Tray',
+  minimizeToTrayHint: 'Menutup jendela tetap memutar musik di background.',
+  stateOn: 'Aktif',
+  stateOff: 'Mati',
 };
 
 export function getCopy(language: Language): Copy {

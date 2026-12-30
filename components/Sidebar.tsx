@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   FolderOpen,
   FileAudio,
@@ -22,6 +22,7 @@ import {
   Settings,
 } from 'lucide-react';
 import { getCopy } from '@/lib/i18n';
+import type { DesktopPrefs } from '@/lib/desktop-volume';
 import type { AppUpdateInfo } from '@/lib/native-folder';
 import type { Language, NavView, Playlist } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -57,6 +58,10 @@ interface SidebarProps {
   onDownloadUpdate?: () => void;
   language: Language;
   onLanguageChange: (lang: Language) => void;
+  desktopPrefs?: DesktopPrefs | null;
+  onDesktopPrefsChange?: (patch: Partial<DesktopPrefs>) => void;
+  settingsOpen: boolean;
+  onSettingsOpenChange: (open: boolean) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -92,25 +97,16 @@ export function Sidebar({
   onDownloadUpdate,
   language,
   onLanguageChange,
+  desktopPrefs,
+  onDesktopPrefsChange,
+  settingsOpen,
+  onSettingsOpenChange,
   mobileOpen,
   onCloseMobile,
 }: SidebarProps) {
   const t = getCopy(language);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(false);
-
-  useEffect(() => {
-    if (!settingsOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setSettingsOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [settingsOpen]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -369,7 +365,7 @@ export function Sidebar({
           type="button"
           onClick={() => {
             onCloseMobile();
-            setSettingsOpen(true);
+            onSettingsOpenChange(true);
           }}
           className="w-full flex items-center justify-between gap-2 min-h-[44px] lg:min-h-[36px] px-3 rounded-md text-xs text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
         >
@@ -405,7 +401,7 @@ export function Sidebar({
       {settingsOpen && (
         <div
           className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-4"
-          onClick={() => setSettingsOpen(false)}
+          onClick={() => onSettingsOpenChange(false)}
         >
           <div
             role="dialog"
@@ -423,7 +419,7 @@ export function Sidebar({
               </div>
               <button
                 type="button"
-                onClick={() => setSettingsOpen(false)}
+                onClick={() => onSettingsOpenChange(false)}
                 aria-label={t.close}
                 className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#24231f] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
               >
@@ -504,7 +500,7 @@ export function Sidebar({
                     type="button"
                     onClick={() => {
                       onExportBackup();
-                      setSettingsOpen(false);
+                      onSettingsOpenChange(false);
                     }}
                     className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                   >
@@ -515,7 +511,7 @@ export function Sidebar({
                     type="button"
                     onClick={() => {
                       onImportBackup();
-                      setSettingsOpen(false);
+                      onSettingsOpenChange(false);
                     }}
                     className="flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[34px] px-3 rounded-md bg-[#141412] border border-[rgba(243,239,230,0.12)] text-xs font-medium text-[#f3efe6] hover:bg-[#24231f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
                   >
@@ -524,6 +520,58 @@ export function Sidebar({
                   </button>
                 </div>
               </div>
+
+              {desktopPrefs && onDesktopPrefsChange && (
+                <div className="pt-4 space-y-3">
+                  <p className="text-xs font-medium text-[#f3efe6]">{t.desktopSettingsLabel}</p>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs text-[#f3efe6]">{t.systemVolumeSync}</p>
+                      <p className="text-[11px] text-[#9e978c] leading-relaxed mt-0.5">
+                        {t.systemVolumeSyncHint}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-pressed={desktopPrefs.systemVolumeSync}
+                      onClick={() =>
+                        onDesktopPrefsChange({ systemVolumeSync: !desktopPrefs.systemVolumeSync })
+                      }
+                      className={cn(
+                        'min-h-[32px] px-2.5 rounded-md border font-mono text-[11px] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                        desktopPrefs.systemVolumeSync
+                          ? 'bg-[#f3efe6] text-[#0e0e0d] border-[#f3efe6] font-medium'
+                          : 'bg-[#141412] border-[rgba(243,239,230,0.12)] text-[#b8b1a6] hover:text-[#f3efe6]'
+                      )}
+                    >
+                      {desktopPrefs.systemVolumeSync ? t.stateOn : t.stateOff}
+                    </button>
+                  </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs text-[#f3efe6]">{t.minimizeToTray}</p>
+                      <p className="text-[11px] text-[#9e978c] leading-relaxed mt-0.5">
+                        {t.minimizeToTrayHint}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-pressed={desktopPrefs.minimizeToTray}
+                      onClick={() =>
+                        onDesktopPrefsChange({ minimizeToTray: !desktopPrefs.minimizeToTray })
+                      }
+                      className={cn(
+                        'min-h-[32px] px-2.5 rounded-md border font-mono text-[11px] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                        desktopPrefs.minimizeToTray
+                          ? 'bg-[#f3efe6] text-[#0e0e0d] border-[#f3efe6] font-medium'
+                          : 'bg-[#141412] border-[rgba(243,239,230,0.12)] text-[#b8b1a6] hover:text-[#f3efe6]'
+                      )}
+                    >
+                      {desktopPrefs.minimizeToTray ? t.stateOn : t.stateOff}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {onCheckForUpdate && (
                 <div className="pt-4">
@@ -553,7 +601,7 @@ export function Sidebar({
                   <button
                     type="button"
                     onClick={() => {
-                      setSettingsOpen(false);
+                      onSettingsOpenChange(false);
                       onClearLibrary();
                     }}
                     className="w-full flex items-center justify-center gap-2 min-h-[40px] sm:min-h-[36px] px-3 rounded-md border border-rose-400/25 text-xs font-medium text-rose-300 hover:bg-rose-500/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/70"

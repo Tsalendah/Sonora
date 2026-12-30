@@ -16,6 +16,7 @@ import {
   VolumeX,
   FileText,
   SlidersHorizontal,
+  ListEnd,
   Moon,
   X,
 } from 'lucide-react';
@@ -214,10 +215,20 @@ export function NowPlayingSheet({
           <button
             type="button"
             onClick={() => onOpenPanelTab('equalizer')}
-            aria-label="Open equalizer"
+            aria-label={t.equalizer}
+            title={t.equalizer}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
           >
             <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenPanelTab('queue')}
+            aria-label={t.queue}
+            title={t.queue}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+          >
+            <ListEnd className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
       </div>

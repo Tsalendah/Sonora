@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 
 interface RightPanelProps {
   open: boolean;
+  forceOverlay?: boolean;
   onClose: () => void;
   tab: RightTab;
   onTabChange: (tab: RightTab) => void;
@@ -62,11 +63,14 @@ interface RightPanelProps {
   onRemoveFromQueue: (trackId: string) => void;
   onMoveQueueTrack: (trackId: string, direction: 'up' | 'down') => void;
   onClearQueue: () => void;
+  eqDialogOpen: boolean;
+  onEqDialogOpenChange: (open: boolean) => void;
   language: Language;
 }
 
 export function RightPanel({
   open,
+  forceOverlay = false,
   onClose,
   tab,
   onTabChange,
@@ -102,9 +106,10 @@ export function RightPanel({
   onRemoveFromQueue,
   onMoveQueueTrack,
   onClearQueue,
+  eqDialogOpen,
+  onEqDialogOpenChange,
   language,
 }: RightPanelProps) {
-  const [eqDialogOpen, setEqDialogOpen] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileName, setProfileName] = useState('');
   const [importingEq, setImportingEq] = useState(false);
@@ -311,7 +316,7 @@ export function RightPanel({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        setEqDialogOpen(false);
+        onEqDialogOpenChange(false);
         return;
       }
       if (e.key === 'Tab' && panel) {
@@ -336,7 +341,7 @@ export function RightPanel({
       document.removeEventListener('keydown', onKey);
       (opener ?? openerFallback)?.focus();
     };
-  }, [eqDialogOpen]);
+  }, [eqDialogOpen, onEqDialogOpenChange]);
 
   const presetLabel = useMemo(() => {
     const iem = IEM_TARGETS.find((p) => p.id === eq.preset);
@@ -456,7 +461,7 @@ export function RightPanel({
     >
       <div
         className="absolute inset-0 bg-black/70"
-        onClick={() => setEqDialogOpen(false)}
+        onClick={() => onEqDialogOpenChange(false)}
         aria-hidden="true"
       />
       <div
@@ -469,7 +474,7 @@ export function RightPanel({
           </div>
           <button
             type="button"
-            onClick={() => setEqDialogOpen(false)}
+            onClick={() => onEqDialogOpenChange(false)}
             aria-label="Close equalizer presets"
             className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
           >
@@ -947,7 +952,7 @@ export function RightPanel({
               {/* Equalizer presets: opens the AutoEQ / IEM targets dialog */}
               <button
                 type="button"
-                onClick={() => setEqDialogOpen(true)}
+                onClick={() => onEqDialogOpenChange(true)}
                 ref={eqDialogOpenerRef}
                 aria-haspopup="dialog"
                 aria-expanded={eqDialogOpen}
@@ -1377,10 +1382,15 @@ export function RightPanel({
   return (
     <>
       {eqDialog}
-      <aside className="hidden xl:block w-80 2xl:w-[344px] shrink-0 h-full">{panelBody}</aside>
+      {!forceOverlay && (
+        <aside className="hidden xl:block w-80 2xl:w-[344px] shrink-0 h-full">{panelBody}</aside>
+      )}
 
       <div
-        className="fixed inset-0 z-50 xl:hidden flex justify-end"
+        className={cn(
+          'fixed inset-0 flex justify-end',
+          forceOverlay ? 'z-[55]' : 'z-50 xl:hidden'
+        )}
         role="dialog"
         aria-modal="true"
         aria-label="Lyrics, equalizer, and queue"

@@ -127,9 +127,34 @@ function downloadFileWithRedirects(rawUrl, destPath, onProgress, redirectsLeft =
   });
 }
 
+function cleanupOldUpdates(updatesDir = path.join(os.tmpdir(), 'sonora-updates'), keepFileName = '') {
+  const keepLower = String(keepFileName || '').toLowerCase();
+  let removed = 0;
+  let entries;
+  try {
+    entries = fs.readdirSync(updatesDir, {withFileTypes: true});
+  } catch {
+    return removed;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const lower = entry.name.toLowerCase();
+    if (!lower.endsWith('.exe') || (keepLower && lower === keepLower)) continue;
+    try {
+      fs.unlinkSync(path.join(updatesDir, entry.name));
+      removed += 1;
+    } catch {
+      // Ignore locked/in-use installer files.
+    }
+  }
+  return removed;
+}
+
 async function downloadAndLaunchUpdate(rawUrl, rawFileName, openPathFn, onProgress) {
   const safeName = sanitizeInstallerName(rawFileName);
-  const destPath = path.join(os.tmpdir(), 'sonora-updates', safeName);
+  const updatesDir = path.join(os.tmpdir(), 'sonora-updates');
+  cleanupOldUpdates(updatesDir, safeName);
+  const destPath = path.join(updatesDir, safeName);
   const size = await downloadFileWithRedirects(rawUrl, destPath, onProgress);
 
   let installError = '';
@@ -157,5 +182,6 @@ async function downloadAndLaunchUpdate(rawUrl, rawFileName, openPathFn, onProgre
 module.exports = {
   validateUpdateUrl,
   sanitizeInstallerName,
+  cleanupOldUpdates,
   downloadAndLaunchUpdate,
 };

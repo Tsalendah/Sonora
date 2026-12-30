@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import { STORAGE_KEYS } from './constants';
-import type { Playlist, Track } from './types';
+import type { Track } from './types';
 
 /**
  * Dexie/IndexedDB persistence for Sonora.

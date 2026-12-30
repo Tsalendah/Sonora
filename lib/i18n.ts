@@ -33,6 +33,9 @@ export interface Copy {
   deletedToast: (title: string) => string;
   deletedDeviceToast: (title: string) => string;
   deleteFailedToast: string;
+  deletePermissionToast: string;
+  rescanRemovedToast: (n: number) => string;
+  libraryUpToDate: string;
   reimportToPlay: string;
 
   // Header, search & sort
@@ -229,6 +232,9 @@ const EN: Copy = {
   deletedToast: (title) => `Removed "${title}" from library`,
   deletedDeviceToast: (title) => `Deleted "${title}" from device`,
   deleteFailedToast: 'Could not delete the file',
+  deletePermissionToast: 'Re-select this folder once to grant delete permission',
+  rescanRemovedToast: (n) => `Removed ${n} missing ${n === 1 ? 'track' : 'tracks'}`,
+  libraryUpToDate: 'Library is up to date',
   reimportToPlay: 'Re-import this folder to play this track',
 
   menu: 'Menu',
@@ -430,6 +436,9 @@ const ID: Copy = {
   deletedToast: (title) => `"${title}" dihapus dari library`,
   deletedDeviceToast: (title) => `"${title}" dihapus dari perangkat`,
   deleteFailedToast: 'Gagal menghapus file',
+  deletePermissionToast: 'Pilih ulang folder sekali agar Sonora mendapat izin hapus',
+  rescanRemovedToast: (n) => `${n} lagu yang sudah hilang dibersihkan`,
+  libraryUpToDate: 'Library sudah terbaru',
   reimportToPlay: 'Impor ulang folder ini untuk memutar lagu',
 
   menu: 'Menu',

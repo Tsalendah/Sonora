@@ -395,9 +395,14 @@ if (!gotSingleInstanceLock) {
     ipcMain.handle('sonora:restore-folders', () => {
       const saved = loadSavedFolders(FOLDERS_STATE_FILE());
       if (saved.length === 0) {
+        mediaMap.clear();
         return {cancelled: false, tracks: [], lyrics: [], folderNames: []};
       }
-      return scanFolders(saved, mediaMap, coverMap, COVER_CACHE_DIR());
+      const freshMediaMap = new Map();
+      const result = scanFolders(saved, freshMediaMap, coverMap, COVER_CACHE_DIR());
+      mediaMap.clear();
+      for (const [k, v] of freshMediaMap) mediaMap.set(k, v);
+      return result;
     });
 
     ipcMain.handle('sonora:clear-folders', () => {

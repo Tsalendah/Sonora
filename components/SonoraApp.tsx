@@ -109,7 +109,6 @@ import {
   onNativeVolumeChanged,
   onUpdateDownloadComplete,
   onUpdateDownloadProgress,
-  openNativeExternalUrl,
   pickNativeFolder,
   restoreNativeFolders,
   setNativePlaybackState,
@@ -154,24 +153,6 @@ function compareVersionStrings(a: string, b: string): number {
     if (va !== vb) return va - vb;
   }
   return 0;
-}
-
-function safeReadJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function safeWriteJson(key: string, value: unknown): void {
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota or private browsing errors
-  }
 }
 
 function revokeTrackUrls(list: Track[]): void {
@@ -291,6 +272,10 @@ export function SonoraApp() {
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [language, setLanguage] = useState<Language>('id');
   const t = getCopy(language);
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [nowPlayingPanelOpen, setNowPlayingPanelOpen] = useState(false);
   const [eqDialogOpen, setEqDialogOpen] = useState(false);
@@ -1886,12 +1871,18 @@ export function SonoraApp() {
   };
 
   const ingestNativeFolderResult = useCallback(
-    (result: NativeFolderResult, silentIfEmpty = false) => {
-      if (result.cancelled) return;
+    (
+      result: NativeFolderResult,
+      silentIfEmpty = false,
+      pruneMissing = false
+    ): { addedCount: number; removedCount: number; pairedExisting: number; hadError: boolean } => {
+      if (result.cancelled) {
+        return { addedCount: 0, removedCount: 0, pairedExisting: 0, hadError: false };
+      }
 
-      if (result.error && result.tracks.length === 0 && !silentIfEmpty) {
-        showToast(`Could not read selected folder: ${result.error}`);
-        return;
+      if (result.error && result.tracks.length === 0) {
+        if (!silentIfEmpty) showToast(`Could not read selected folder: ${result.error}`);
+        return { addedCount: 0, removedCount: 0, pairedExisting: 0, hadError: true };
       }
 
       const lrcMap = new Map<string, { raw: string; fileName: string }>();
@@ -1916,8 +1907,23 @@ export function SonoraApp() {
         }
       }
 
-      const existingKeys = new Set(tracksRef.current.filter((t) => Boolean(t.url)).map((t) => t.key));
-      const offlineByKey = new Map(tracksRef.current.filter((t) => !t.url).map((t) => [t.key, t]));
+      // Only prune tracks absent from saved folders when the scan succeeded without errors
+      // and at least one saved folder was accessible (so unmounted storage never wipes the library).
+      const canPrune =
+        pruneMissing &&
+        !result.error &&
+        Array.isArray(result.folderNames) &&
+        result.folderNames.length > 0;
+      const presentKeys = canPrune
+        ? new Set(result.tracks.map((item) => makeTrackKey(item.fileName, item.size)))
+        : null;
+      const removedTracks = presentKeys
+        ? tracksRef.current.filter((tr) => !tr.isBlobUrl && !presentKeys.has(tr.key))
+        : [];
+      const removedIds = new Set(removedTracks.map((tr) => tr.id));
+
+      const existingKeys = new Set(tracksRef.current.filter((tr) => Boolean(tr.url)).map((tr) => tr.key));
+      const offlineByKey = new Map(tracksRef.current.filter((tr) => !tr.url).map((tr) => [tr.key, tr]));
       const newTracks: Track[] = [];
       for (const item of result.tracks) {
         const minDur = minImportDurationRef.current;
@@ -1972,40 +1978,76 @@ export function SonoraApp() {
         });
       }
 
+      const keptExisting =
+        removedIds.size > 0
+          ? tracksRef.current.filter((tr) => !removedIds.has(tr.id))
+          : tracksRef.current;
       const pairedExisting =
         lrcMap.size > 0
-          ? tracksRef.current.filter((t) => lrcMap.has(normalizeBaseKey(t.fileName))).length
+          ? keptExisting.filter((tr) => lrcMap.has(normalizeBaseKey(tr.fileName))).length
           : 0;
-      const pairedNew = newTracks.filter((t) => Boolean(t.lyrics)).length;
+      const pairedNew = newTracks.filter((tr) => Boolean(tr.lyrics)).length;
       const totalPaired = pairedNew + pairedExisting;
 
-      if (lrcMap.size > 0) {
+      if (removedTracks.length > 0) {
+        for (const rt of removedTracks) {
+          if (rt.isCoverBlobUrl && rt.coverUrl) URL.revokeObjectURL(rt.coverUrl);
+        }
+        if (currentTrackIdRef.current && removedIds.has(currentTrackIdRef.current)) {
+          const el = audioRef.current;
+          if (el) {
+            el.pause();
+            el.removeAttribute('src');
+            el.load();
+          }
+          setCurrentTrackId(null);
+          setNowPlayingPanelOpen(false);
+          setNowPlayingOpen(false);
+          setIsPlaying(false);
+          setDuration(0);
+        }
+        void removeTrackRecords(removedTracks.map((rt) => rt.key));
+      }
+
+      if (lrcMap.size > 0 || newTracks.length > 0 || removedIds.size > 0) {
         setTracks((prev) => {
-          const updated = prev.map((t) => {
-            const match = lrcMap.get(normalizeBaseKey(t.fileName));
-            if (match) {
-              return {
-                ...t,
-                lyrics: parseLrc(match.raw),
-                lyricsFileName: match.fileName,
-              };
-            }
-            return t;
-          });
-          return mergeImportedTracks(updated, newTracks);
+          const base = removedIds.size > 0 ? prev.filter((tr) => !removedIds.has(tr.id)) : prev;
+          const updated =
+            lrcMap.size > 0
+              ? base.map((tr) => {
+                  const match = lrcMap.get(normalizeBaseKey(tr.fileName));
+                  if (match) {
+                    return {
+                      ...tr,
+                      lyrics: parseLrc(match.raw),
+                      lyricsFileName: match.fileName,
+                    };
+                  }
+                  return tr;
+                })
+              : base;
+          return newTracks.length > 0 ? mergeImportedTracks(updated, newTracks) : updated;
         });
-      } else if (newTracks.length > 0) {
-        setTracks((prev) => mergeImportedTracks(prev, newTracks));
+      }
+
+      if (newTracks.length > 0 || removedIds.size > 0) {
+        setQueueIds((prev) => {
+          const filtered = removedIds.size > 0 ? prev.filter((id) => !removedIds.has(id)) : prev;
+          return newTracks.length > 0 ? [...filtered, ...newTracks.map((tr) => tr.id)] : filtered;
+        });
       }
 
       if (newTracks.length > 0) {
-        setQueueIds((prev) => [...prev, ...newTracks.map((t) => t.id)]);
         const msg =
           newTracks.length === 1
             ? `Imported "${newTracks[0].title}"`
             : `Imported ${newTracks.length} tracks`;
         const lrcNote = totalPaired > 0 ? ` · ${totalPaired} .lrc paired` : '';
-        showToast(msg + lrcNote);
+        const rmNote =
+          removedTracks.length > 0 ? ` · ${removedTracks.length} removed` : '';
+        showToast(msg + lrcNote + rmNote);
+      } else if (removedTracks.length > 0) {
+        showToast(tRef.current.rescanRemovedToast(removedTracks.length));
       } else if (pairedExisting > 0) {
         showToast(`Paired ${pairedExisting} .lrc file${pairedExisting > 1 ? 's' : ''}`);
       } else if (!silentIfEmpty) {
@@ -2015,6 +2057,13 @@ export function SonoraApp() {
           showToast('Tracks are already in your library');
         }
       }
+
+      return {
+        addedCount: newTracks.length,
+        removedCount: removedTracks.length,
+        pairedExisting,
+        hadError: false,
+      };
     },
     [showToast]
   );
@@ -2233,7 +2282,7 @@ export function SonoraApp() {
     restoreCall
       .then((result) => {
         if (!cancelled && importGenRef.current === myGen) {
-          ingestNativeFolderResult(result, true);
+          ingestNativeFolderResult(result, true, true);
           if (useDesktop && !result.cancelled && result.tracks.length > 0) {
             void hydrateDesktopMetadata(result.tracks, myGen);
           }
@@ -2439,17 +2488,13 @@ export function SonoraApp() {
     try {
       const result = useAndroid ? await restoreNativeFolders() : await restoreDesktopFolders();
       if (importGenRef.current !== myGen) return;
-      const existingKeys = new Set(tracksRef.current.filter((t) => Boolean(t.url)).map((t) => t.key));
-      const addedCount = result.tracks.filter(
-        (item) => !existingKeys.has(makeTrackKey(item.fileName, item.size))
-      ).length;
-      if (addedCount === 0) {
-        showToast('Library is up to date');
-      } else {
-        ingestNativeFolderResult(result, false);
-        if (useDesktop && !result.cancelled && result.tracks.length > 0) {
-          void hydrateDesktopMetadata(result.tracks, myGen);
-        }
+      const stats = ingestNativeFolderResult(result, true, true);
+      if (stats.hadError) {
+        showToast(`Could not read selected folder: ${result.error}`);
+      } else if (stats.addedCount === 0 && stats.removedCount === 0 && stats.pairedExisting === 0) {
+        showToast(tRef.current.libraryUpToDate);
+      } else if (useDesktop && !result.cancelled && result.tracks.length > 0 && stats.addedCount > 0) {
+        void hydrateDesktopMetadata(result.tracks, myGen);
       }
     } catch {
       if (importGenRef.current === myGen) {
@@ -3380,7 +3425,12 @@ export function SonoraApp() {
         }
         const res = await deleteNativeTrack(nativeUrl);
         if (!res.ok) {
-          showToast(t.deleteFailedToast);
+          const errText = res.error ?? '';
+          showToast(
+            /PERMISSION_DENIED|permission/i.test(errText)
+              ? t.deletePermissionToast
+              : t.deleteFailedToast
+          );
           return;
         }
         removeTrack(track.id);
@@ -3390,8 +3440,13 @@ export function SonoraApp() {
         showToast(t.deletedToast(track.title));
       }
       setDeleteTarget(null);
-    } catch {
-      showToast(t.deleteFailedToast);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      showToast(
+        /PERMISSION_DENIED|permission/i.test(msg)
+          ? t.deletePermissionToast
+          : t.deleteFailedToast
+      );
     } finally {
       setDeletingTrack(false);
     }

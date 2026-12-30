@@ -628,6 +628,7 @@ public class SonoraFolderPlugin extends Plugin {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(
             Intent.FLAG_GRANT_READ_URI_PERMISSION |
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
             Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION |
             Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
         );
@@ -663,10 +664,17 @@ public class SonoraFolderPlugin extends Plugin {
         try {
             ctx.getContentResolver().takePersistableUriPermission(
                 treeUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             );
         } catch (SecurityException ignored) {
-            // Some document providers only grant temporary read access for the current session.
+            try {
+                ctx.getContentResolver().takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                );
+            } catch (SecurityException alsoIgnored) {
+                // Some document providers only grant temporary read access for the current session.
+            }
         }
 
         saveTreeUri(ctx, treeUri.toString());
@@ -770,17 +778,33 @@ public class SonoraFolderPlugin extends Plugin {
         final Context appCtx = getContext().getApplicationContext();
         executor.execute(() -> {
             boolean deleted = false;
+            boolean permissionDenied = false;
             String error = null;
             try {
                 final Uri uri = entry.uri;
                 if (DocumentsContract.isDocumentUri(appCtx, uri)) {
-                    deleted = appCtx.getContentResolver().delete(uri, null, null) > 0;
+                    deleted = DocumentsContract.deleteDocument(appCtx.getContentResolver(), uri);
                 } else {
                     String path = uri.getPath();
                     deleted = "file".equals(uri.getScheme()) && path != null && new File(path).delete();
                 }
+            } catch (SecurityException se) {
+                permissionDenied = true;
+                error = se.getMessage() != null ? se.getMessage() : "SecurityException";
             } catch (Throwable t) {
                 error = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            }
+            if (!deleted && !permissionDenied && DocumentsContract.isDocumentUri(appCtx, entry.uri)) {
+                boolean hasAnyWrite = false;
+                for (UriPermission perm : appCtx.getContentResolver().getPersistedUriPermissions()) {
+                    if (perm.isWritePermission()) {
+                        hasAnyWrite = true;
+                        break;
+                    }
+                }
+                if (!hasAnyWrite) {
+                    permissionDenied = true;
+                }
             }
             if (deleted) {
                 MEDIA_MAP.remove(id);
@@ -791,7 +815,8 @@ public class SonoraFolderPlugin extends Plugin {
             if (deleted) {
                 call.resolve(res);
             } else {
-                call.reject("Could not delete file" + (error != null ? ": " + error : ""));
+                String prefix = permissionDenied ? "PERMISSION_DENIED: " : "Could not delete file: ";
+                call.reject(prefix + (error != null ? error : "unknown"));
             }
         });
     }

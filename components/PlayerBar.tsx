@@ -10,6 +10,7 @@ import {
   Repeat,
   Repeat1,
   Heart,
+  LocateFixed,
   Volume2,
   Volume1,
   VolumeX,
@@ -46,6 +47,7 @@ interface PlayerBarProps {
   onToggleShuffle: () => void;
   onCycleRepeat: () => void;
   onToggleFavorite: () => void;
+  onLocateCurrentTrack: () => void;
   onToggleVisualizer: () => void;
   onToggleRightPanel: () => void;
   onOpenNowPlaying: () => void;
@@ -77,6 +79,7 @@ export function PlayerBar({
   onToggleShuffle,
   onCycleRepeat,
   onToggleFavorite,
+  onLocateCurrentTrack,
   onToggleVisualizer,
   onToggleRightPanel,
   onOpenNowPlaying,
@@ -167,20 +170,31 @@ export function PlayerBar({
             </div>
           </button>
           {currentTrack && (
-            <button
-              type="button"
-              aria-pressed={isFavorite}
-              onClick={onToggleFavorite}
-              aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
-              className={cn(
-                'hidden sm:flex p-2 rounded-md transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
-                isFavorite
-                  ? 'text-rose-300 hover:bg-[#1c1b18]'
-                  : 'text-[#9e978c] hover:text-[#f3efe6] hover:bg-[#1c1b18]'
-              )}
-            >
-              <Heart className={cn('h-4 w-4', isFavorite && 'fill-current')} aria-hidden="true" />
-            </button>
+            <div className="hidden sm:flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                aria-pressed={isFavorite}
+                onClick={onToggleFavorite}
+                aria-label={isFavorite ? 'Remove from favorites' : 'Add to favorites'}
+                className={cn(
+                  'flex p-2 rounded-md transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70',
+                  isFavorite
+                    ? 'text-rose-300 hover:bg-[#1c1b18]'
+                    : 'text-[#9e978c] hover:text-[#f3efe6] hover:bg-[#1c1b18]'
+                )}
+              >
+                <Heart className={cn('h-4 w-4', isFavorite && 'fill-current')} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={onLocateCurrentTrack}
+                aria-label={t.locateCurrentTrack}
+                title={t.locateCurrentTrack}
+                className="flex p-2 rounded-md text-[#9e978c] hover:text-[#f3efe6] hover:bg-[#1c1b18] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+              >
+                <LocateFixed className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           )}
         </div>
 

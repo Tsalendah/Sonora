@@ -7,6 +7,7 @@ import {
   Play,
   Pause,
   Heart,
+  LocateFixed,
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
@@ -327,6 +328,10 @@ export function SonoraApp() {
   const [autoEqBusy, setAutoEqBusy] = useState<EqPresetId | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const lyricsAbortRef = useRef<AbortController | null>(null);
+  const pendingScrollTrackIdRef = useRef<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const [scrollRequestTick, setScrollRequestTick] = useState(0);
+  const [highlightedTrackId, setHighlightedTrackId] = useState<string | null>(null);
 
   const dragCounterRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
@@ -3575,6 +3580,36 @@ export function SonoraApp() {
           t.format.toLowerCase().includes(q) ||
           t.fileName.toLowerCase().includes(q)
       );
+      const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const wordRe = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?:$|[^\\p{L}\\p{N}])`, 'u');
+      const score = (tr: Track): number => {
+        const title = tr.title.toLowerCase();
+        if (title === q) return 0;
+        if (title.startsWith(q)) return 1;
+        if (wordRe.test(title)) return 2;
+        if (title.includes(q)) return 3;
+        const artist = tr.artist.toLowerCase();
+        if (artist === q || artist.startsWith(q) || wordRe.test(artist)) return 4;
+        return 5;
+      };
+      const scoreMap = new Map(list.map((tr) => [tr.id, score(tr)]));
+      return [...list].sort((a, b) => {
+        const diff = (scoreMap.get(a.id) ?? 5) - (scoreMap.get(b.id) ?? 5);
+        if (diff !== 0) return diff;
+        if (activeView === 'recent') return 0;
+        let cmp = 0;
+        if (sortField === 'duration') {
+          cmp = (a.duration || 0) - (b.duration || 0);
+        } else if (sortField === 'addedAt') {
+          cmp = (a.addedAt || 0) - (b.addedAt || 0);
+        } else {
+          cmp = a[sortField].localeCompare(b[sortField], undefined, {
+            numeric: true,
+            sensitivity: 'base',
+          });
+        }
+        return sortDir === 'asc' ? cmp : -cmp;
+      });
     }
 
     if (activeView !== 'recent') {
@@ -3741,6 +3776,72 @@ export function SonoraApp() {
     observer.observe(node);
     return () => observer.disconnect();
   }, [hasMoreTracks, listStateKey, visibleCount]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleLocateCurrentTrack = useCallback(() => {
+    if (!currentTrackId) return;
+    const target = tracks.find((tr) => tr.id === currentTrackId);
+    if (!target) return;
+
+    const q = searchQuery.trim().toLowerCase();
+    const matchesSearch =
+      !q ||
+      target.title.toLowerCase().includes(q) ||
+      target.artist.toLowerCase().includes(q) ||
+      target.album.toLowerCase().includes(q) ||
+      target.format.toLowerCase().includes(q) ||
+      target.fileName.toLowerCase().includes(q);
+
+    if (activeView !== 'all') {
+      setActiveView('all');
+      setSelectedArtist(null);
+      setSelectedAlbum(null);
+    }
+    if (formatFilter !== 'ALL' && target.format !== formatFilter) {
+      setFormatFilter('ALL');
+    }
+    if (!matchesSearch) {
+      setSearchQuery('');
+    }
+    pendingScrollTrackIdRef.current = currentTrackId;
+    setScrollRequestTick((n) => n + 1);
+  }, [activeView, currentTrackId, formatFilter, searchQuery, tracks]);
+
+  useEffect(() => {
+    const targetId = pendingScrollTrackIdRef.current;
+    if (!targetId || activeView !== 'all') return;
+    const idx = filteredTracks.findIndex((tr) => tr.id === targetId);
+    if (idx === -1) {
+      if (formatFilter === 'ALL' && !searchQuery.trim()) {
+        pendingScrollTrackIdRef.current = null;
+      }
+      return;
+    }
+    if (idx >= visibleCount) {
+      const needed = Math.ceil((idx + 1) / TRACK_PAGE_SIZE) * TRACK_PAGE_SIZE;
+      setExtraPages({ key: listStateKey, count: needed });
+      return;
+    }
+    const el = document.getElementById(`sonora-track-${targetId}`);
+    if (!el) return;
+    pendingScrollTrackIdRef.current = null;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedTrackId(targetId);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedTrackId((curr) => (curr === targetId ? null : curr));
+      highlightTimerRef.current = null;
+    }, 1600);
+  }, [activeView, filteredTracks, formatFilter, listStateKey, scrollRequestTick, searchQuery, visibleCount]);
 
   const accentCss = `rgb(${accent.r}, ${accent.g}, ${accent.b})`;
 
@@ -3952,6 +4053,18 @@ export function SonoraApp() {
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">{t.exportM3u8}</span>
+                  </button>
+                )}
+
+                {currentTrack && (
+                  <button
+                    type="button"
+                    onClick={handleLocateCurrentTrack}
+                    aria-label={t.locateCurrentTrack}
+                    title={t.locateCurrentTrack}
+                    className="sm:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md text-[#b8b1a6] hover:text-[#f3efe6] hover:bg-[#1c1b18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f3efe6]/70"
+                  >
+                    <LocateFixed className="h-4 w-4" aria-hidden="true" />
                   </button>
                 )}
 
@@ -4481,18 +4594,29 @@ export function SonoraApp() {
                 <div className="divide-y divide-[rgba(243,239,230,0.05)] mt-1">
                   {visibleTracks.map((track, idx) => {
                     const isCurrent = currentTrackId === track.id;
+                    const isHighlighted = highlightedTrackId === track.id;
                     const fav = favoriteSet.has(track.key);
                     return (
                       <div
                         key={track.id}
+                        id={`sonora-track-${track.id}`}
                         onContextMenu={(e) => e.preventDefault()}
                         className={cn(
                           'group relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[2.25rem_minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_4.5rem_4.5rem_5.5rem] items-center gap-2 md:gap-3 px-2 sm:px-3 py-2 rounded-md border-l-2 transition-colors',
-                          isCurrent
+                          isCurrent || isHighlighted
                             ? 'bg-[#1a1916]'
                             : 'border-transparent hover:bg-[#141412]'
                         )}
-                        style={isCurrent ? { borderLeftColor: accentCss } : undefined}
+                        style={
+                          isHighlighted
+                            ? {
+                                borderLeftColor: accentCss,
+                                boxShadow: `inset 0 0 0 1px rgba(${accent.r}, ${accent.g}, ${accent.b}, 0.55)`,
+                              }
+                            : isCurrent
+                              ? { borderLeftColor: accentCss }
+                              : undefined
+                        }
                       >
                         <button
                           type="button"
@@ -4735,7 +4859,8 @@ export function SonoraApp() {
                                   <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                                   <span>{t.deleteFromLibrary}</span>
                                 </button>
-                                {(isAndroidApp || isDesktopFolderApp) && track.url.includes('/__sonora_media__/') && (
+                                {((isAndroidApp && track.url.includes('/__sonora_media__/')) ||
+                                  (isDesktopFolderApp && track.url.includes('/__sonora_media/'))) && (
                                   <button
                                     type="button"
                                     role="menuitem"
@@ -4884,6 +5009,7 @@ export function SonoraApp() {
         onToggleFavorite={() => {
           if (currentTrack) toggleFavorite(currentTrack.key);
         }}
+        onLocateCurrentTrack={handleLocateCurrentTrack}
         onToggleVisualizer={() => setShowVisualizer((v) => !v)}
         onToggleRightPanel={() => {
           if (rightPanelOpen) setEqDialogOpen(false);

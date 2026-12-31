@@ -98,6 +98,7 @@ export interface Copy {
 
   // Player & Now Playing
   nothingPlaying: string;
+  locateCurrentTrack: string;
   importLocalAudio: string;
   nowPlaying: string;
 
@@ -305,6 +306,7 @@ const EN: Copy = {
   timer: 'Timer',
 
   nothingPlaying: 'Nothing playing',
+  locateCurrentTrack: 'Jump to current track in library',
   importLocalAudio: 'Import local audio',
   nowPlaying: 'Now Playing',
 
@@ -511,6 +513,7 @@ const ID: Copy = {
   timer: 'Timer',
 
   nothingPlaying: 'Belum ada lagu',
+  locateCurrentTrack: 'Ke lagu yang sedang diputar',
   importLocalAudio: 'Impor audio lokal',
   nowPlaying: 'Sedang Diputar',
 
